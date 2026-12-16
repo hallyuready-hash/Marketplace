@@ -17,6 +17,9 @@
 - **Boutiques personnalisées** : photo de profil, bannière, nom de boutique, couleur, présentation, @pseudo modifiable ; adresse courte `hallyu-ready.com/@pseudo` ; pseudos et noms évoquant la plateforme (admin, support, Hallyu Ready…) refusés
 - Photos sans Vercel Blob : stockées en base (1,5 Mo max) et servies par `/api/media/[id]`
 - **Messagerie** acheteur / vendeur par annonce, messages non lus dans le header, alerte automatique si un message parle de paiement ou de contact hors plateforme (PayPal entre amis, virement, téléphone…)
+- **Tunnel d'achat complet** (/acheter) : livraison (point relais Mondial Relay, domicile, main propre), coordonnées, récapitulatif et paiement, puis page de suivi de commande
+- **Hallyu Ready Protect** : frais de protection acheteur réglables dans l'admin (taux, part fixe, minimum, maximum, offert sous un prix), par univers et par annonce (Auto / Toujours / Offert, aussi en lot)
+- **Livraison** : grille de tarifs réglable dans l'admin, ou tarifs en direct via l'API Packlink PRO (avec marge) et création automatique du brouillon d'envoi
 - **Faire une offre** : l'acheteur propose un prix (minimum 40 %), le vendeur accepte, refuse ou fait une contre-offre ; une offre acceptée permet d'acheter à ce prix pendant 48 h
 - **Favoris** (cœur sur chaque annonce), page Mes favoris, alerte en cas de baisse de prix
 - **Modification complète d'une annonce** (titre, description, photos, état, mode de vente, prix, ville)
@@ -89,3 +92,18 @@ npm run dev
 
 
 > Si tu as déjà créé les tables avec une version précédente, relance `sql/01_schema.sql` sur une base vide, ou exécute `npm run db:push` en local : il ajoute les nouvelles tables `requests` et `request_offers` sans toucher aux données.
+
+
+## Livraison et Hallyu Ready Protect
+
+Tout se règle dans l'admin : **Hallyu Ready Protect** (taux, plancher, plafond, univers, annonces) et **Livraison** (modes, grille, marge).
+
+Variables d'environnement facultatives (Vercel → Settings → Environment Variables) :
+
+| Variable | Rôle |
+| --- | --- |
+| `PACKLINK_API_KEY` | Clé API Packlink PRO (pro.packlink.com → Paramètres → Packlink PRO API key). Active les tarifs en direct et les bordereaux prépayés. Choisis ensuite « Packlink PRO » dans Admin → Livraison. |
+| `NEXT_PUBLIC_MONDIAL_RELAY_BRAND` | Ton code enseigne Mondial Relay, pour le widget de choix du point relais. Sans lui, le code de test Mondial Relay est utilisé. |
+
+Sans Packlink : l'acheteur paie les frais de port de ta grille, le vendeur achète l'envoi lui-même et ces frais lui sont reversés à la réception.
+Avec Packlink : les frais de port reviennent à la plateforme, qui paie le bordereau dans Packlink PRO ; le vendeur télécharge le bordereau depuis ses ventes.

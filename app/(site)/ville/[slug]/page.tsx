@@ -32,7 +32,7 @@ const faq = (city: string) => [
   },
   {
     q: `Combien coûte la vente de mes doubles ?`,
-    a: `Rien pour le vendeur : 0 % de commission. L'acheteur paie une protection (5 % + 0,70 €) et l'envoi suivi.`,
+    a: `Rien pour le vendeur : 0 % de commission. L'acheteur paie Hallyu Ready Protect, la protection qui bloque son argent jusqu'à la réception, et la livraison (point relais, domicile ou main propre gratuite).`,
   },
   {
     q: `Je ne trouve pas la carte que je cherche à ${city}, que faire ?`,

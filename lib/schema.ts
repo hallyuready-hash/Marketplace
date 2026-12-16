@@ -11,6 +11,9 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+export type ShipAddress = { firstName: string; lastName: string; line1: string; line2?: string; zip: string; city: string; phone: string; email?: string };
+export type RelayPoint = { id: string; name: string; address: string; zip: string; city: string; carrier?: string; hours?: string };
+
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   email: text("email").notNull().unique(),
@@ -25,6 +28,8 @@ export const users = pgTable("users", {
   accent: text("accent"),
   stripeAccountId: text("stripe_account_id"),
   stripeOnboarded: boolean("stripe_onboarded").notNull().default(false),
+  // Code postal d'expédition (devis de livraison)
+  shipZip: text("ship_zip"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -90,6 +95,10 @@ export const listings = pgTable(
     images: jsonb("images").$type<string[]>().notNull().default([]),
     // Ville du vendeur (slug de CITIES), pour la remise en main propre
     city: text("city"),
+    // Format du colis : S (enveloppe, ≤ 250 g) | M (≤ 1 kg) | L (≤ 2 kg) | XL (≤ 5 kg)
+    parcel: text("parcel").notNull().default("M"),
+    // Hallyu Ready Protect : auto (règles de l'admin) | on (toujours) | off (offert)
+    protect: text("protect").notNull().default("auto"),
     // active | reserved | sold | traded | removed
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -169,6 +178,15 @@ export const orders = pgTable("orders", {
   chargeId: text("charge_id"),
   transferId: text("transfer_id"),
   tracking: text("tracking"),
+  // Livraison : relais | domicile | main_propre
+  shippingMethod: text("shipping_method"),
+  shippingCarrier: text("shipping_carrier"),
+  shippingService: text("shipping_service"),
+  // Qui reçoit les frais de port : seller (le vendeur expédie lui-même) | platform (bordereau Packlink)
+  shippingPayee: text("shipping_payee").notNull().default("seller"),
+  shippingAddress: jsonb("shipping_address").$type<ShipAddress | null>(),
+  relayPoint: jsonb("relay_point").$type<RelayPoint | null>(),
+  packlinkRef: text("packlink_ref"),
   demo: boolean("demo").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

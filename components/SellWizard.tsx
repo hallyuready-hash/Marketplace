@@ -4,9 +4,11 @@
 import { useMemo, useRef, useState } from "react";
 import { CITIES, CONDITIONS, FAN_SUBCATEGORIES, UNIVERSES, VERSIONS } from "@/lib/constants";
 import type { Catalog } from "@/lib/queries";
+import { protectCents, type ProtectConfig } from "@/lib/protect-core";
+import { PARCELS, cheapestGrid, defaultParcel, type ParcelSize, type ShippingConfig } from "@/lib/shipping-core";
 
 type Prefill = { demande?: string; universe?: string; subcategory?: string; groupId?: number; memberId?: number; albumId?: number };
-type Fees = { pct: number; fixed: number; shipping: number };
+type Fees = { protect: ProtectConfig; shipping: ShippingConfig; live: boolean; shipZip: string | null };
 
 const STEPS = ["Catégorie", "Article", "Photos", "État", "Mode de vente", "Livraison", "Vérifier"];
 
@@ -50,6 +52,8 @@ export default function SellWizard({
   const [mode, setMode] = useState("vente");
   const [price, setPrice] = useState("");
   const [city, setCity] = useState("");
+  const [parcel, setParcel] = useState<ParcelSize | null>(null);
+  const [shipZip, setShipZip] = useState(fees.shipZip ?? "");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -68,7 +72,9 @@ export default function SellWizard({
 
   const cents = Math.round(parseFloat(price.replace(",", ".")) * 100);
   const validPrice = Number.isFinite(cents) && cents >= 100 && cents <= 500000;
-  const buyerFee = validPrice ? Math.round((cents * fees.pct) / 100) + fees.fixed : 0;
+  const buyerFee = validPrice ? protectCents(fees.protect, { universe, protect: "auto" }, cents) : 0;
+  const parcelV = parcel ?? defaultParcel(sub);
+  const shipFrom = cheapestGrid(fees.shipping, parcelV);
 
   function validate(s: number): string {
     if (s === 1 && fan && !groupId) return "Choisis le groupe.";
@@ -119,6 +125,8 @@ export default function SellWizard({
       <input type="hidden" name="mode" value={mode} />
       <input type="hidden" name="price" value={mode === "echange" ? "" : price} />
       <input type="hidden" name="city" value={city} />
+      <input type="hidden" name="parcel" value={parcelV} />
+      <input type="hidden" name="shipZip" value={shipZip} />
       <input type="hidden" name="photo_urls" value={urls} />
 
       {/* Progression */}
@@ -304,11 +312,14 @@ export default function SellWizard({
             </div>
             <div className="rounded-[12px] bg-muted p-4 text-[14px]">
               <div className="flex justify-between"><span>Tu reçois</span><strong className="text-[18px] text-jade">{validPrice ? fmt(cents) : "—"}</strong></div>
-              <p className="text-[12px] text-stone">0 % de commission. Les frais d&apos;envoi te sont aussi reversés.</p>
+              <p className="text-[12px] text-stone">
+                0 % de commission.{" "}
+                {fees.live ? "Le bordereau d'envoi prépayé t'est fourni." : "Les frais de port payés par l'acheteur te sont reversés."}
+              </p>
               <div className="mt-3 border-t border-line pt-2 text-[13px] text-stone">
-                <div className="flex justify-between"><span>L&apos;acheteur paie</span><span>{validPrice ? fmt(cents + buyerFee + fees.shipping) : "—"}</span></div>
-                <div className="flex justify-between"><span>dont protection acheteur</span><span>{validPrice ? fmt(buyerFee) : "—"}</span></div>
-                <div className="flex justify-between"><span>dont envoi suivi</span><span>{fmt(fees.shipping)}</span></div>
+                <div className="flex justify-between"><span>L&apos;acheteur paie</span><span>{validPrice ? `dès ${fmt(cents + buyerFee + shipFrom)}` : "—"}</span></div>
+                <div className="flex justify-between"><span>dont Hallyu Ready Protect</span><span>{validPrice ? (buyerFee ? fmt(buyerFee) : "offert") : "—"}</span></div>
+                <div className="flex justify-between"><span>dont livraison</span><span>{fees.live ? "selon distance" : `dès ${fmt(shipFrom)}`}</span></div>
               </div>
             </div>
           </div>
@@ -318,10 +329,35 @@ export default function SellWizard({
       {/* 6. Livraison */}
       <section hidden={step !== 5}>
         <h2 className="text-[22px] font-extrabold tracking-[-0.03em]">Comment l&apos;acheteur le reçoit ?</h2>
-        <div className="mt-4 rounded-[12px] border-2 border-ink p-4">
-          <p className="font-bold">Envoi suivi · toujours inclus</p>
-          <p className="text-[13px] text-stone">Tu envoies sous 5 jours et tu saisis le numéro de suivi. Pense à la sleeve et au toploader.</p>
+        <p className="mt-1 text-[14px] text-stone">
+          L&apos;acheteur choisit point relais {fees.shipping.relayCarrier}, livraison à domicile ou main propre. Tu envoies sous 5 jours.
+        </p>
+        <p className="label mt-5">Format du colis</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {PARCELS.map((pc) => (
+            <label key={pc.v} className={`flex cursor-pointer items-start gap-3 rounded-[12px] border px-4 py-3 ${parcelV === pc.v ? "border-ink ring-1 ring-ink" : "border-line"}`}>
+              <input type="radio" name="_parcel" checked={parcelV === pc.v} onChange={() => setParcel(pc.v)} className="mt-1 accent-ink" />
+              <span className="min-w-0 flex-1">
+                <span className="flex justify-between gap-2 font-bold">
+                  {pc.label}
+                  {!fees.live && <span className="text-[13px] font-semibold text-stone">dès {fmt(cheapestGrid(fees.shipping, pc.v))}</span>}
+                </span>
+                <span className="block text-[12px] text-stone">{pc.hint}</span>
+              </span>
+            </label>
+          ))}
         </div>
+        <label className="label mt-5" htmlFor="w-zip">Code postal d&apos;expédition</label>
+        <input
+          id="w-zip"
+          inputMode="numeric"
+          maxLength={5}
+          className="field max-w-[180px]"
+          value={shipZip}
+          onChange={(e) => setShipZip(e.target.value.replace(/\D/g, "").slice(0, 5))}
+          placeholder="59000"
+        />
+        <p className="mt-1 text-[12px] text-stone">Sert à calculer les frais de port exacts. Il n&apos;est jamais affiché.</p>
         <label className="label mt-5" htmlFor="w-city">Remise en main propre (optionnel)</label>
         <select id="w-city" className="field max-w-sm" value={city} onChange={(e) => setCity(e.target.value)}>
           <option value="">Non, envoi uniquement</option>
@@ -344,7 +380,7 @@ export default function SellWizard({
             <Row k="Catégorie" v={`${uni.name} · ${sub}`} onEdit={() => goTo(0)} />
             <Row k="État" v={`${condition} · ${isOfficial ? "officiel" : "non officiel"}`} onEdit={() => goTo(3)} />
             <Row k="Mode de vente" v={SALE_MODES.find((s) => s.v === mode)!.t + (mode !== "echange" && validPrice ? ` · ${fmt(cents)}` : "")} onEdit={() => goTo(4)} />
-            <Row k="Livraison" v={city ? `Envoi suivi ou main propre à ${CITIES.find((c) => c.slug === city)?.name}` : "Envoi suivi"} onEdit={() => goTo(5)} />
+            <Row k="Livraison" v={`Colis ${PARCELS.find((x) => x.v === parcelV)!.label.toLowerCase()}${city ? ` · main propre possible à ${CITIES.find((c) => c.slug === city)?.name}` : ""}`} onEdit={() => goTo(5)} />
             <Row k="Photos" v={previews.length ? `${previews.length} photo(s)` : urls.trim() ? "Liens d'images" : "Aucune"} onEdit={() => goTo(2)} />
           </dl>
         </div>

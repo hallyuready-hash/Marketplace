@@ -32,12 +32,17 @@ import {
 } from "@/lib/schema";
 import { createSession, destroySession, isAdmin, requireUser } from "@/lib/auth";
 import { CONDITIONS, FAN_SUBCATEGORIES, cityBySlug, universeBySlug, VERSIONS } from "@/lib/constants";
-import { buyerFeeCents, shippingCents, siteUrl } from "@/lib/format";
+import { siteUrl } from "@/lib/format";
 import { notify, notifyNewListing } from "@/lib/notify";
 import { stripe, stripeEnabled } from "@/lib/stripe";
 import { REPORT_REASONS } from "@/lib/safety";
 import { IMAGE_SLOTS, TEXT_SLOTS } from "@/lib/settings";
 import { expired, finalCents, minOfferCents, offerExpiry, parseEuros } from "@/lib/offers";
+import { getProtectConfig, getShippingConfig, quoteOne, writeJson } from "@/lib/commerce";
+import { protectCents, type ProtectConfig } from "@/lib/protect-core";
+import { PARCELS, defaultParcel, type ParcelSize, type ShipMethod, type ShippingConfig } from "@/lib/shipping-core";
+import { onOrderPaid, sellerPayoutCents } from "@/lib/orders";
+import type { RelayPoint, ShipAddress } from "@/lib/schema";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const n = (fd: FormData, k: string) => {
@@ -173,6 +178,9 @@ export async function createListing(fd: FormData) {
       .join(" · ");
   }
 
+  const shipZip = s(fd, "shipZip");
+  if (/^\d{5}$/.test(shipZip) && shipZip !== u.shipZip) await db.update(users).set({ shipZip }).where(eq(users.id, u.id));
+
   const images = await uploadImages(fd, u.id);
   const [l] = await db
     .insert(listings)
@@ -192,6 +200,7 @@ export async function createListing(fd: FormData) {
       priceCents,
       images,
       city: cityBySlug(s(fd, "city")) ? s(fd, "city") : null,
+      parcel: PARCELS.some((p) => p.v === s(fd, "parcel")) ? s(fd, "parcel") : defaultParcel(subcategory),
     })
     .returning();
   await notifyNewListing(l, title);
@@ -309,20 +318,76 @@ export async function markNotificationsRead() {
 /* ───────────────────────── Achat (séquestre) ───────────────────────── */
 
 export async function buy(fd: FormData) {
+  // Ancien bouton « Acheter » : on passe désormais par le tunnel d'achat
   const id = n(fd, "listingId");
-  const u = await requireUser(`/annonce/${id}`);
-  if (!id) return;
+  const offre = n(fd, "offerId");
+  redirect(`/acheter/${id}${offre ? `?offre=${offre}` : ""}`);
+}
+
+/** Tunnel d'achat : crée la commande avec livraison et Hallyu Ready Protect, puis paiement */
+export async function checkout(fd: FormData) {
+  const id = n(fd, "listingId") ?? 0;
+  const path = `/acheter/${id}${n(fd, "offerId") ? `?offre=${n(fd, "offerId")}` : ""}`;
+  const u = await requireUser(path);
   const l = await db.query.listings.findFirst({ where: eq(listings.id, id) });
-  const path = `/annonce/${id}`;
-  if (!l || l.status !== "active") back(path, "Cette annonce n'est plus disponible.");
-  if (l!.mode === "echange" || !l!.priceCents) back(path, "Cette annonce est en échange uniquement.");
-  if (l!.sellerId === u.id) back(path, "Tu ne peux pas acheter ta propre annonce.");
+  if (!l || l.status !== "active") back(`/annonce/${id}`, "Cette annonce n'est plus disponible.");
+  if (l!.mode === "echange" || !l!.priceCents) back(`/annonce/${id}`, "Cette annonce est en échange uniquement.");
+  if (l!.sellerId === u.id) back(`/annonce/${id}`, "Tu ne peux pas acheter ta propre annonce.");
   if (!u.isAdult) back(path, "Achat réservé aux 18 ans et plus.");
+  if (s(fd, "cgv") !== "1") back(path, "Accepte les conditions générales de vente pour continuer.");
 
   const seller = await db.query.users.findFirst({ where: eq(users.id, l!.sellerId) });
   const live = stripeEnabled();
-  if (live && !seller?.stripeOnboarded)
-    back(path, "Le vendeur n'a pas encore activé ses paiements. Réessaie un peu plus tard.");
+  if (live && !seller?.stripeOnboarded) back(path, "Le vendeur n'a pas encore activé ses paiements. Réessaie un peu plus tard.");
+
+  // Prix de l'article (offre acceptée éventuelle)
+  const offerId = n(fd, "offerId");
+  let itemCents = l!.priceCents!;
+  if (offerId) {
+    const o = await db.query.offers.findFirst({ where: eq(offers.id, offerId) });
+    if (!o || o.buyerId !== u.id || o.listingId !== id || o.status !== "accepted" || expired(o)) back(`/annonce/${id}`, "Cette offre n'est plus valable.");
+    itemCents = finalCents(o!);
+  }
+
+  // Livraison : recalculée côté serveur, jamais reprise du navigateur
+  const method = s(fd, "method") as ShipMethod;
+  const cp = s(fd, "cp");
+  if (!["relais", "domicile", "main_propre"].includes(method)) back(path, "Choisis un mode de livraison.");
+  const quote = await quoteOne(method, { parcel: l!.parcel as ParcelSize, sellerZip: seller?.shipZip, buyerZip: cp, handOver: !!l!.city });
+  if (!quote) back(path, "Ce mode de livraison n'est pas disponible pour cet article.");
+
+  const firstName = s(fd, "firstName").slice(0, 60);
+  const lastName = s(fd, "lastName").slice(0, 60);
+  const phone = s(fd, "phone").replace(/[^\d+ ]/g, "").slice(0, 20);
+  if (!firstName || !lastName) back(path, "Indique ton prénom et ton nom.");
+  if (method !== "main_propre" && phone.replace(/\D/g, "").length < 9) back(path, "Indique un numéro de téléphone valide (le transporteur envoie un SMS à l'arrivée).");
+  const address: ShipAddress = {
+    firstName,
+    lastName,
+    phone,
+    email: u.email,
+    line1: s(fd, "line1").slice(0, 120),
+    line2: s(fd, "line2").slice(0, 120) || undefined,
+    zip: cp,
+    city: s(fd, "city").slice(0, 80),
+  };
+  let relay: RelayPoint | null = null;
+  if (method === "relais") {
+    relay = {
+      id: s(fd, "relayId").slice(0, 40),
+      name: s(fd, "relayName").slice(0, 120),
+      address: s(fd, "relayAddress").slice(0, 160),
+      zip: s(fd, "relayZip").slice(0, 10),
+      city: s(fd, "relayCity").slice(0, 80),
+      carrier: quote!.carrier,
+    };
+    if (!relay.id || !relay.name) back(path, "Choisis ton point relais.");
+  }
+  if (method === "domicile" && (!address.line1 || !/^\d{5}$/.test(address.zip) || !address.city))
+    back(path, "Indique ton adresse de livraison complète.");
+
+  // Hallyu Ready Protect
+  const protect = protectCents(await getProtectConfig(), l!, itemCents);
 
   // Réservation immédiate pour éviter un double achat
   const reserved = await db
@@ -330,22 +395,9 @@ export async function buy(fd: FormData) {
     .set({ status: "reserved" })
     .where(and(eq(listings.id, id), eq(listings.status, "active")))
     .returning({ id: listings.id });
-  if (!reserved.length) back(path, "Quelqu'un vient de l'acheter juste avant toi.");
+  if (!reserved.length) back(`/annonce/${id}`, "Quelqu'un vient de l'acheter juste avant toi.");
+  if (offerId) await db.update(offers).set({ status: "used" }).where(eq(offers.id, offerId));
 
-  // Achat au prix d'une offre acceptée
-  const offerId = n(fd, "offerId");
-  let itemCents = l!.priceCents!;
-  if (offerId) {
-    const o = await db.query.offers.findFirst({ where: eq(offers.id, offerId) });
-    if (!o || o.buyerId !== u.id || o.listingId !== id || o.status !== "accepted" || expired(o)) {
-      await db.update(listings).set({ status: "active" }).where(eq(listings.id, id));
-      back(path, "Cette offre n'est plus valable.");
-    }
-    itemCents = finalCents(o!);
-    await db.update(offers).set({ status: "used" }).where(eq(offers.id, offerId));
-  }
-  const feeCents = buyerFeeCents(itemCents);
-  const ship = shippingCents();
   const [o] = await db
     .insert(orders)
     .values({
@@ -353,55 +405,46 @@ export async function buy(fd: FormData) {
       buyerId: u.id,
       sellerId: l!.sellerId,
       itemCents,
-      feeCents,
-      shippingCents: ship,
-      status: live ? "pending" : "paid",
+      feeCents: protect,
+      shippingCents: quote!.cents,
+      shippingMethod: method,
+      shippingCarrier: quote!.carrier || null,
+      shippingService: quote!.serviceId ? `${quote!.serviceId}|${quote!.service}` : quote!.service,
+      shippingPayee: quote!.payee,
+      shippingAddress: address,
+      relayPoint: relay,
+      status: "pending",
       demo: !live,
     })
     .returning();
 
   if (!live) {
-    await db.update(listings).set({ status: "sold" }).where(eq(listings.id, id));
-    await notify(l!.sellerId, "vente", "Vendu ! (mode démo)", l!.title, "/commandes?vue=ventes");
-    redirect("/commandes?ok=paye");
+    await onOrderPaid(o.id, null);
+    redirect(`/commande/${o.id}?ok=paye`);
   }
 
   const base = siteUrl();
+  const shipLabel = method === "main_propre" ? "Remise en main propre" : `Livraison ${quote!.carrier} · ${method === "relais" ? "point relais" : "domicile"}`;
   const session = await stripe().checkout.sessions.create({
     mode: "payment",
     customer_email: u.email,
     locale: "fr",
     line_items: [
-      {
-        quantity: 1,
-        price_data: { currency: "eur", unit_amount: itemCents, product_data: { name: l!.title } },
-      },
-      {
-        quantity: 1,
-        price_data: {
-          currency: "eur",
-          unit_amount: feeCents,
-          product_data: { name: "Protection acheteur Hallyu Ready" },
-        },
-      },
-      {
-        quantity: 1,
-        price_data: { currency: "eur", unit_amount: ship, product_data: { name: "Envoi suivi" } },
-      },
+      { quantity: 1, price_data: { currency: "eur", unit_amount: itemCents, product_data: { name: l!.title } } },
+      ...(protect > 0
+        ? [{ quantity: 1, price_data: { currency: "eur", unit_amount: protect, product_data: { name: "Hallyu Ready Protect", description: "Paiement bloqué jusqu'à la réception, remboursement si l'article n'arrive pas ou ne correspond pas." } } }]
+        : []),
+      ...(quote!.cents > 0 ? [{ quantity: 1, price_data: { currency: "eur", unit_amount: quote!.cents, product_data: { name: shipLabel } } }] : []),
     ],
-    payment_intent_data: {
-      transfer_group: `order_${o.id}`,
-      metadata: { orderId: String(o.id) },
-    },
+    payment_intent_data: { transfer_group: `order_${o.id}`, metadata: { orderId: String(o.id) } },
     metadata: { orderId: String(o.id) },
     expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
-    success_url: `${base}/commandes?ok=paye`,
+    success_url: `${base}/commande/${o.id}?ok=paye`,
     cancel_url: `${base}/api/commande/annuler?id=${o.id}`,
   });
   await db.update(orders).set({ stripeSessionId: session.id }).where(eq(orders.id, o.id));
   redirect(session.url!);
 }
-
 export async function markShipped(fd: FormData) {
   const u = await requireUser("/commandes");
   const id = n(fd, "orderId");
@@ -430,7 +473,7 @@ export async function confirmDelivery(fd: FormData) {
     const seller = await db.query.users.findFirst({ where: eq(users.id, o!.sellerId) });
     if (!seller?.stripeAccountId) back("/commandes", "Compte vendeur introuvable, contacte le support.");
     const t = await stripe().transfers.create({
-      amount: o!.itemCents + o!.shippingCents,
+      amount: sellerPayoutCents(o!),
       currency: "eur",
       destination: seller!.stripeAccountId!,
       transfer_group: `order_${o!.id}`,
@@ -1099,6 +1142,7 @@ export async function updateListing(fd: FormData) {
       mode,
       priceCents,
       city: cityBySlug(s(fd, "city")) ? s(fd, "city") : null,
+      ...(PARCELS.some((p) => p.v === s(fd, "parcel")) ? { parcel: s(fd, "parcel") } : {}),
       images: [...keep, ...added].slice(0, 4),
       official: l!.universe === "creations" ? false : fd.get("official") === "on",
     })
@@ -1196,4 +1240,93 @@ export async function answerOffer(fd: FormData) {
     redirect(`${retour}${sep}ok=offre_annulee`);
   }
   back(retour, "Action impossible sur cette offre.");
+}
+
+/* ───────────── Admin : Hallyu Ready Protect et livraison ───────────── */
+
+const cents = (v: string) => {
+  if (!v.trim()) return null;
+  const c = parseEuros(v);
+  return c == null ? null : c;
+};
+const pct = (v: string) => {
+  const x = parseFloat(v.replace(",", "."));
+  return Number.isFinite(x) && x >= 0 && x <= 50 ? Math.round(x * 100) / 100 : null;
+};
+
+export async function adminSaveProtect(fd: FormData) {
+  await requireAdmin();
+  const cfg: ProtectConfig = {
+    enabled: s(fd, "enabled") === "1",
+    ratePct: pct(s(fd, "ratePct")) ?? 0,
+    fixedCents: cents(s(fd, "fixed")) ?? 0,
+    minCents: cents(s(fd, "min")),
+    maxCents: cents(s(fd, "max")),
+    freeUnderCents: cents(s(fd, "freeUnder")),
+    universes: {},
+  };
+  for (const u of (await import("@/lib/constants")).UNIVERSES) {
+    cfg.universes[u.slug] = {
+      on: s(fd, `u.${u.slug}.on`) === "1",
+      ratePct: s(fd, `u.${u.slug}.rate`) ? pct(s(fd, `u.${u.slug}.rate`)) : null,
+      fixedCents: cents(s(fd, `u.${u.slug}.fixed`)),
+    };
+  }
+  await writeJson("protect", cfg);
+  revalidatePath("/", "layout");
+  redirect("/admin/protect?ok=1");
+}
+
+export async function adminSetListingProtect(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "id");
+  const v = s(fd, "protect");
+  if (!id || !["auto", "on", "off"].includes(v)) return;
+  await db.update(listings).set({ protect: v }).where(eq(listings.id, id));
+  revalidatePath("/admin/annonces");
+  revalidatePath(`/annonce/${id}`);
+}
+
+export async function adminSaveShipping(fd: FormData) {
+  await requireAdmin();
+  const cur = await getShippingConfig();
+  const grid = { relais: { ...cur.grid.relais }, domicile: { ...cur.grid.domicile } };
+  for (const m of ["relais", "domicile"] as const)
+    for (const p of PARCELS) {
+      const c = cents(s(fd, `grid.${m}.${p.v}`));
+      if (c != null) grid[m][p.v] = c;
+    }
+  const cfg: ShippingConfig = {
+    provider: s(fd, "provider") === "packlink" ? "packlink" : "grille",
+    methods: { relais: s(fd, "m.relais") === "1", domicile: s(fd, "m.domicile") === "1", main_propre: s(fd, "m.main_propre") === "1" },
+    grid,
+    relayCarrier: s(fd, "relayCarrier").slice(0, 40) || "Mondial Relay",
+    homeCarrier: s(fd, "homeCarrier").slice(0, 40) || "Colissimo",
+    marginPct: pct(s(fd, "marginPct")) ?? 0,
+    marginCents: cents(s(fd, "marginCents")) ?? 0,
+    roundUp: s(fd, "roundUp") === "1",
+  };
+  if (!cfg.methods.relais && !cfg.methods.domicile && !cfg.methods.main_propre) back("/admin/livraison", "Garde au moins un mode de livraison actif.");
+  await writeJson("shipping", cfg);
+  revalidatePath("/", "layout");
+  redirect("/admin/livraison?ok=1");
+}
+
+/** Code postal d'expédition du vendeur (devis de livraison) */
+export async function updateShipZip(fd: FormData) {
+  const u = await requireUser("/compte/boutique");
+  const zip = s(fd, "shipZip");
+  const retour = s(fd, "retour") || "/compte/boutique";
+  if (!/^\d{5}$/.test(zip)) back(retour, "Code postal à 5 chiffres.");
+  await db.update(users).set({ shipZip: zip }).where(eq(users.id, u.id));
+  redirect(`${retour}${retour.includes("?") ? "&" : "?"}ok=1`);
+}
+
+export async function adminBulkProtect(fd: FormData) {
+  await requireAdmin();
+  const v = s(fd, "protect");
+  const ids = fd.getAll("ids").map((x) => parseInt(String(x), 10)).filter((x) => x > 0);
+  if (!ids.length || !["auto", "on", "off"].includes(v)) return;
+  await db.update(listings).set({ protect: v }).where(inArray(listings.id, ids));
+  revalidatePath("/admin/annonces");
 }

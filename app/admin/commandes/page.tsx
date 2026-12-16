@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import { alias } from "drizzle-orm/pg-core";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -25,13 +26,20 @@ export default async function AdminOrders() {
       {rows.length === 0 ? (
         <Card><p className="text-[14px] text-stone">Aucune commande pour l&apos;instant.</p></Card>
       ) : (
-        <Table head={["Commande", "Acheteur → vendeur", "Article", "Frais", "Suivi", "Statut"]}>
+        <Table head={["Commande", "Acheteur → vendeur", "Article", "Protect", "Livraison", "Suivi", "Statut"]}>
           {rows.map(({ o, title, buyer, seller }) => (
             <tr key={o.id}>
               <td className="px-4 py-3"><Link href={`/annonce/${o.listingId}`} className="font-semibold hover:underline">#{o.id} {title}</Link><p className="text-[12px] text-stone">{timeAgo(o.createdAt)}{o.demo ? " · démo" : ""}</p></td>
               <td className="px-4 py-3">@{buyer} → @{seller}</td>
               <td className="px-4 py-3">{euros(o.itemCents)}</td>
-              <td className="px-4 py-3">{euros(o.feeCents)}</td>
+              <td className="px-4 py-3">{o.feeCents ? euros(o.feeCents) : "Offert"}</td>
+              <td className="px-4 py-3 text-[13px]">
+                {o.shippingMethod ? METHOD_LABEL[o.shippingMethod as ShipMethod] : "—"}
+                {o.shippingCarrier ? ` · ${o.shippingCarrier}` : ""}
+                <span className="block text-stone">
+                  {euros(o.shippingCents)} · {o.shippingPayee === "platform" ? `Packlink${o.packlinkRef ? ` ${o.packlinkRef}` : " (brouillon en attente)"}` : "vendeur"}
+                </span>
+              </td>
               <td className="px-4 py-3 text-[13px]">{o.tracking ?? "—"}</td>
               <td className="px-4 py-3"><Status value={o.status} /></td>
             </tr>

@@ -83,7 +83,7 @@ export default async function AdminHome() {
         <Card>
           <h2 className="text-[17px] font-bold">Revenus de la plateforme</h2>
           <p className="mt-3 text-[34px] font-extrabold leading-none tracking-[-0.04em]">{euros(Number(fees.v ?? 0))}</p>
-          <p className="mt-1 text-[13px] text-stone">Protection acheteur encaissée (commandes payées)</p>
+          <p className="mt-1 text-[13px] text-stone">Hallyu Ready Protect encaissé (commandes payées)</p>
           <p className="mt-4 text-[13px] text-stone">Volume vendu : <strong className="text-ink">{euros(Number(vol.v ?? 0))}</strong></p>
         </Card>
       </div>

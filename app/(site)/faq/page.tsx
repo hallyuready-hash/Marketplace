@@ -12,7 +12,7 @@ const SECTIONS: { title: string; items: [string, string][] }[] = [
     title: "Acheter",
     items: [
       ["Comment mon paiement est-il protégé ?", "Tu paies en ligne par carte. L'argent est conservé par notre prestataire de paiement (Stripe) et n'est versé au vendeur qu'une fois que tu as confirmé avoir reçu l'article conforme."],
-      ["Combien coûte un achat ?", "Le prix de l'annonce, plus la protection acheteur (5 % du prix + 0,70 €) et l'envoi suivi (4,50 €). Le total s'affiche avant le paiement."],
+      ["Combien coûte un achat ?", "Le prix de l'annonce, plus Hallyu Ready Protect (la protection acheteur, offerte sur certaines annonces) et la livraison : point relais Mondial Relay, domicile ou main propre gratuite. Le total exact s'affiche avant le paiement."],
       ["Que faire si l'article ne correspond pas ?", "Ne confirme pas la réception et contacte le support depuis ta commande. Tant que tu n'as pas confirmé, le vendeur n'est pas payé."],
     ],
   },

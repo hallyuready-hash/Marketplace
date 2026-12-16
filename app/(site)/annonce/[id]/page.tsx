@@ -7,9 +7,13 @@ import { db } from "@/lib/db";
 import { favorites, reviews } from "@/lib/schema";
 import { getListing, searchListings } from "@/lib/queries";
 import { currentUser } from "@/lib/auth";
-import { buyerFeeCents, euros, shippingCents, siteUrl, timeAgo } from "@/lib/format";
+import { euros, siteUrl, timeAgo } from "@/lib/format";
+import { getProtectConfig, getShippingConfig, packlinkReady } from "@/lib/commerce";
+import { protectCents } from "@/lib/protect-core";
+import { cheapestGrid, parcelOf, type ParcelSize } from "@/lib/shipping-core";
+import Shield from "@/components/Shield";
 import { cityBySlug, modeLabel } from "@/lib/constants";
-import { addWish, answerOffer, buy, makePriceOffer, removeListing, reportListing, startConversation } from "@/app/actions";
+import { addWish, answerOffer, makePriceOffer, removeListing, reportListing, startConversation } from "@/app/actions";
 import { expired, finalCents, minOfferCents, myOfferOn, pendingOffersCount } from "@/lib/offers";
 import { REPORT_REASONS } from "@/lib/safety";
 import FavButton from "@/components/FavButton";
@@ -65,8 +69,10 @@ export default async function ListingPage({ params, searchParams }: { params: P;
   const available = l.status === "active";
   const canBuy = available && !mine && l.mode !== "echange" && l.priceCents;
   const canTrade = available && !mine && l.mode !== "vente";
-  const fee = l.priceCents ? buyerFeeCents(l.priceCents) : 0;
-  const ship = shippingCents();
+  const [protectCfg, shipCfg] = await Promise.all([getProtectConfig(), getShippingConfig()]);
+  const fee = l.priceCents ? protectCents(protectCfg, l, l.priceCents) : 0;
+  const ship = cheapestGrid(shipCfg, l.parcel as ParcelSize);
+  const liveShip = packlinkReady(shipCfg);
   const isPC = l.subcategory === "Photocards";
 
   const base = siteUrl();
@@ -186,10 +192,13 @@ export default async function ListingPage({ params, searchParams }: { params: P;
               <span className="tag">{modeLabel(l.mode)}</span>
             </div>
             {l.priceCents && l.mode !== "echange" ? (
-              <dl className="mt-3 space-y-1 border-t-2 border-dashed border-line pt-3 text-xs">
-                <Row k="Protection acheteur" v={euros(fee)} />
-                <Row k="Envoi suivi" v={euros(ship)} />
-                <Row k="Total" v={euros(l.priceCents + fee + ship)} strong />
+              <dl className="mt-3 space-y-1.5 border-t border-line pt-3 text-[13px]">
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-1.5 font-semibold"><Shield size={15} className="text-seal" /> Hallyu Ready Protect</dt>
+                  <dd>{fee ? euros(fee) : <span className="font-bold text-jade">Offert</span>}</dd>
+                </div>
+                <Row k={`Livraison · colis ${parcelOf(l.parcel).label.toLowerCase()}`} v={liveShip ? "calculée à l'étape suivante" : `dès ${euros(ship)}`} />
+                {!liveShip && <Row k="Total estimé" v={`dès ${euros(l.priceCents + fee + ship)}`} strong />}
               </dl>
             ) : null}
 
@@ -200,23 +209,18 @@ export default async function ListingPage({ params, searchParams }: { params: P;
                 <div className="rounded-[10px] border border-jade/40 bg-jade/10 p-3">
                   <p className="text-[13px] font-bold text-jade">Offre acceptée · {euros(finalCents(offer))}</p>
                   <p className="text-[12px] text-stone">
-                    Total {euros(finalCents(offer) + buyerFeeCents(finalCents(offer)) + ship)} avec protection et envoi · valable jusqu&apos;au{" "}
+                    Total dès {euros(finalCents(offer) + protectCents(protectCfg, l, finalCents(offer)) + ship)} avec Protect et livraison · valable jusqu&apos;au{" "}
                     {offer.expiresAt.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" })}
                   </p>
-                  <form action={buy} className="mt-2">
-                    <input type="hidden" name="listingId" value={l.id} />
-                    <input type="hidden" name="offerId" value={offer.id} />
-                    <button className="btn w-full bg-seal hover:bg-seal/90">Acheter à {euros(finalCents(offer))}</button>
-                  </form>
+                  <Link href={`/acheter/${l.id}?offre=${offer.id}`} className="btn mt-2 w-full bg-seal hover:bg-seal/90">
+                    Acheter à {euros(finalCents(offer))}
+                  </Link>
                 </div>
               )}
               {canBuy && (
-                <form action={buy}>
-                  <input type="hidden" name="listingId" value={l.id} />
-                  <button className={offer?.status === "accepted" ? "btn-ghost w-full" : "btn w-full"}>
-                    Acheter{offer?.status === "accepted" ? ` au prix affiché` : " · paiement protégé"}
-                  </button>
-                </form>
+                <Link href={`/acheter/${l.id}`} className={offer?.status === "accepted" ? "btn-ghost w-full" : "btn w-full"}>
+                  {offer?.status === "accepted" ? "Acheter au prix affiché" : "Acheter"}
+                </Link>
               )}
               {canBuy && user && offer?.status === "pending" && (
                 <div className="rounded-[10px] bg-muted p-3 text-[13px]">
@@ -303,11 +307,14 @@ export default async function ListingPage({ params, searchParams }: { params: P;
             {canBuy && !stripeEnabled() && (
               <p className="mt-2 text-[11px] text-stone">Mode démo : aucun paiement réel n&apos;est effectué.</p>
             )}
-            <ul className="mt-4 space-y-1.5 border-t border-line pt-3 text-[13px]">
-              <li>✓ Argent bloqué jusqu&apos;à ta confirmation de réception</li>
-              <li>✓ Envoi suivi, numéro communiqué par le vendeur</li>
-              <li>✓ Support en cas de problème avant confirmation</li>
-            </ul>
+            <div className="mt-4 border-t border-line pt-3 text-[13px]">
+              <p className="flex items-center gap-1.5 font-extrabold"><Shield size={16} className="text-seal" /> Protégé par Hallyu Ready Protect</p>
+              <ul className="mt-1.5 space-y-1 text-stone">
+                <li>✓ Argent bloqué jusqu&apos;à ta confirmation de réception</li>
+                <li>✓ Remboursé si le colis n&apos;arrive pas ou ne correspond pas</li>
+                <li>✓ Point relais Mondial Relay, domicile ou main propre</li>
+              </ul>
+            </div>
           </div>
 
           <dl className="mt-5 grid grid-cols-2 gap-2 text-sm">

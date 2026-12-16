@@ -8,6 +8,8 @@ const ITEMS = [
   ["/admin/annonces", "Annonces"],
   ["/admin/signalements", "Signalements"],
   ["/admin/commandes", "Commandes"],
+  ["/admin/protect", "Hallyu Ready Protect"],
+  ["/admin/livraison", "Livraison"],
   ["/admin/utilisateurs", "Utilisateurs"],
   ["/admin/recherches", "Recherches"],
   ["/admin/catalogue", "Catalogue et comebacks"],

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { listings, orders } from "@/lib/schema";
 import { stripe } from "@/lib/stripe";
-import { notify } from "@/lib/notify";
+import { onOrderPaid } from "@/lib/orders";
 
 export const runtime = "nodejs";
 
@@ -30,9 +30,7 @@ export async function POST(req: Request) {
         const pi = await stripe().paymentIntents.retrieve(session.payment_intent);
         chargeId = typeof pi.latest_charge === "string" ? pi.latest_charge : pi.latest_charge?.id ?? null;
       }
-      await db.update(orders).set({ status: "paid", chargeId }).where(eq(orders.id, o.id));
-      await db.update(listings).set({ status: "sold" }).where(eq(listings.id, o.listingId));
-      await notify(o.sellerId, "vente", "Vendu ! Expédie le colis", "Ajoute le numéro de suivi dans tes ventes.", "/commandes?vue=ventes");
+      await onOrderPaid(o.id, chargeId);
     }
   }
 

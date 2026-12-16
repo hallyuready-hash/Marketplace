@@ -68,6 +68,8 @@ CREATE TABLE "listings" (
 	"price_cents" integer,
 	"images" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"city" text,
+	"parcel" text DEFAULT 'M' NOT NULL,
+	"protect" text DEFAULT 'auto' NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
@@ -124,6 +126,13 @@ CREATE TABLE "orders" (
 	"charge_id" text,
 	"transfer_id" text,
 	"tracking" text,
+	"shipping_method" text,
+	"shipping_carrier" text,
+	"shipping_service" text,
+	"shipping_payee" text DEFAULT 'seller' NOT NULL,
+	"shipping_address" jsonb,
+	"relay_point" jsonb,
+	"packlink_ref" text,
 	"demo" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
@@ -218,6 +227,7 @@ CREATE TABLE "users" (
 	"accent" text,
 	"stripe_account_id" text,
 	"stripe_onboarded" boolean DEFAULT false NOT NULL,
+	"ship_zip" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "users_email_unique" UNIQUE("email"),
 	CONSTRAINT "users_pseudo_unique" UNIQUE("pseudo")

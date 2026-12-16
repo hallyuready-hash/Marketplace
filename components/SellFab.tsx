@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 /** Bouton « + Vendre » flottant sur mobile, toujours à portée de pouce */
 export default function SellFab() {
   const path = usePathname();
-  if (path?.startsWith("/vendre") || path?.startsWith("/admin") || path?.startsWith("/connexion") || path?.startsWith("/inscription")) return null;
+  if (["/vendre", "/admin", "/connexion", "/inscription", "/acheter", "/commande/", "/messages/"].some((p) => path?.startsWith(p))) return null;
   return (
     <Link
       href="/vendre"

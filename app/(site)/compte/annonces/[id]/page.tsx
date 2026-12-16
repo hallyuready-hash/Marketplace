@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
+import { PARCELS } from "@/lib/shipping-core";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { and, eq } from "drizzle-orm";
@@ -76,6 +77,12 @@ export default async function EditListingPage({ params, searchParams }: { params
               <select id="city" name="city" defaultValue={l.city ?? ""} className="field">
                 <option value="">Envoi uniquement</option>
                 {CITIES.map((c) => <option key={c.slug} value={c.slug}>À {c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="parcel">Format du colis</label>
+              <select id="parcel" name="parcel" defaultValue={l.parcel} className="field">
+                {PARCELS.map((p) => <option key={p.v} value={p.v}>{p.label} · {p.hint}</option>)}
               </select>
             </div>
             {l.universe !== "creations" && (

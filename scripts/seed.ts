@@ -90,7 +90,8 @@ async function seedDemo() {
       "skz.binder": { shopName: "SKZ Binder", accent: "#E3001B", bio: "Tout Stray Kids, de 5-STAR à HOP. Échanges bienvenus." },
       carat_lille: { shopName: "Carat Lille", accent: "#2D4FA3", bio: "SEVENTEEN et merch de concert. Main propre à Lille." },
     };
-    if (!u) [u] = await db.insert(users).values({ email, pseudo: p, passwordHash: hash, isAdult: true, ...shop[p] }).returning();
+    const zip: Record<string, string> = { minji_collect: "75011", "skz.binder": "33000", carat_lille: "59000" };
+    if (!u) [u] = await db.insert(users).values({ email, pseudo: p, passwordHash: hash, isAdult: true, shipZip: zip[p], ...shop[p] }).returning();
     ids.push(u.id);
   }
   const existing = await db.select({ id: listings.id }).from(listings).limit(1);
@@ -124,6 +125,7 @@ async function seedDemo() {
         mode,
         priceCents: mode === "echange" ? null : [400, 650, 900, 1500, 2200][(i + k) % 5],
         city: ["lille", "paris", null, "marseille", "bordeaux", "lille", "montpellier", "dijon"][(i + k) % 8],
+        parcel: "S",
       });
       k++;
     }

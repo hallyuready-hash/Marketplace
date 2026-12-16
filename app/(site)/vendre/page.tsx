@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { getCatalog } from "@/lib/queries";
 import { createListing } from "@/app/actions";
 import SellWizard from "@/components/SellWizard";
+import { getProtectConfig, getShippingConfig, packlinkReady } from "@/lib/commerce";
 import Flash from "@/components/Flash";
 
 export const dynamic = "force-dynamic";
@@ -11,9 +12,9 @@ export const metadata: Metadata = { title: "Vendre ou échanger" };
 type SP = Promise<Record<string, string | undefined>>;
 
 export default async function SellPage({ searchParams }: { searchParams: SP }) {
-  await requireUser("/vendre");
+  const user = await requireUser("/vendre");
   const sp = await searchParams;
-  const catalog = await getCatalog();
+  const [catalog, protectCfg, shipCfg] = await Promise.all([getCatalog(), getProtectConfig(), getShippingConfig()]);
   return (
     <div className="mx-auto max-w-2xl">
       <p className="text-[13px] font-bold text-seal">0 % de commission · 2 minutes</p>
@@ -30,11 +31,7 @@ export default async function SellPage({ searchParams }: { searchParams: SP }) {
         action={createListing}
         uploads={true}
         maxPhotoMb={process.env.BLOB_READ_WRITE_TOKEN ? 8 : 1.5}
-        fees={{
-          pct: parseFloat(process.env.BUYER_FEE_PERCENT || "5"),
-          fixed: parseInt(process.env.BUYER_FEE_FIXED_CENTS || "70", 10),
-          shipping: parseInt(process.env.SHIPPING_CENTS || "450", 10),
-        }}
+        fees={{ protect: protectCfg, shipping: shipCfg, live: packlinkReady(shipCfg), shipZip: user.shipZip }}
         prefill={{
           demande: sp.demande,
           universe: sp.universe,

@@ -6,6 +6,8 @@ import { db } from "@/lib/db";
 import { listings, orders, reviews, users } from "@/lib/schema";
 import { confirmDelivery, leaveReview, markShipped } from "@/app/actions";
 import { euros, timeAgo } from "@/lib/format";
+import { sellerPayoutCents } from "@/lib/orders";
+import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import Flash from "@/components/Flash";
 
 export const dynamic = "force-dynamic";
@@ -58,7 +60,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
           <li key={o.id} className="panel p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <Link href={`/annonce/${o.listingId}`} className="font-extrabold hover:underline">{title}</Link>
+                <Link href={`/commande/${o.id}`} className="font-extrabold hover:underline">{title}</Link>
                 <p className="text-xs text-stone">
                   #{o.id} · {ventes ? "acheteur" : "vendeur"} @{other} · {timeAgo(o.createdAt)}
                   {o.demo && " · démo"}
@@ -66,18 +68,59 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
               </div>
               <div className="text-right">
                 <p className="font-semibold">
-                  {euros(ventes ? o.itemCents + o.shippingCents : o.itemCents + o.feeCents + o.shippingCents)}
+                  {euros(ventes ? sellerPayoutCents(o) : o.itemCents + o.feeCents + o.shippingCents)}
                 </p>
                 <span className="tag">{STATUS[o.status] ?? o.status}</span>
               </div>
             </div>
+            {o.shippingMethod && (
+              <div className="mt-3 rounded-[10px] bg-muted px-3 py-2.5 text-[13px]">
+                <p className="font-bold">
+                  {METHOD_LABEL[o.shippingMethod as ShipMethod]}
+                  {o.shippingCarrier ? ` · ${o.shippingCarrier}` : ""}
+                  {o.shippingCents ? ` · ${euros(o.shippingCents)}` : ""}
+                </p>
+                {ventes && o.status === "paid" && o.shippingMethod === "relais" && o.relayPoint && (
+                  <p>
+                    Destinataire : {o.shippingAddress?.firstName} {o.shippingAddress?.lastName} · {o.shippingAddress?.phone}
+                    <br />
+                    Relais n° {o.relayPoint.id} · {o.relayPoint.name}, {o.relayPoint.address}, {o.relayPoint.zip} {o.relayPoint.city}
+                  </p>
+                )}
+                {ventes && o.status === "paid" && o.shippingMethod === "domicile" && o.shippingAddress && (
+                  <p>
+                    {o.shippingAddress.firstName} {o.shippingAddress.lastName}, {o.shippingAddress.line1}
+                    {o.shippingAddress.line2 ? `, ${o.shippingAddress.line2}` : ""}, {o.shippingAddress.zip} {o.shippingAddress.city} · {o.shippingAddress.phone}
+                  </p>
+                )}
+                {ventes && o.status === "paid" && o.shippingPayee === "platform" && (
+                  <p className="mt-1">
+                    {o.packlinkRef ? (
+                      <a href={`/api/commande/etiquette?id=${o.id}`} className="font-bold underline">Télécharger le bordereau prépayé</a>
+                    ) : (
+                      "Bordereau prépayé en préparation par Hallyu Ready."
+                    )}
+                  </p>
+                )}
+                {ventes && o.status === "paid" && o.shippingPayee === "seller" && o.shippingMethod !== "main_propre" && (
+                  <p className="mt-1 text-stone">Tu achètes l&apos;envoi toi-même : les {euros(o.shippingCents)} de livraison te sont reversés avec la vente.</p>
+                )}
+              </div>
+            )}
             {o.tracking && <p className="mt-2 text-xs">Suivi : {o.tracking}</p>}
 
-            {ventes && o.status === "paid" && (
+            {ventes && o.status === "paid" && o.shippingMethod !== "main_propre" && (
               <form action={markShipped} className="mt-3 flex gap-2">
                 <input type="hidden" name="orderId" value={o.id} />
                 <input name="tracking" required placeholder="N° de suivi du colis" className="field py-1.5 text-sm" />
                 <button className="btn-ink px-3 py-1.5">Expédié</button>
+              </form>
+            )}
+            {ventes && o.status === "paid" && o.shippingMethod === "main_propre" && (
+              <form action={markShipped} className="mt-3">
+                <input type="hidden" name="orderId" value={o.id} />
+                <input type="hidden" name="tracking" value="Remis en main propre" />
+                <button className="btn-ink w-full px-3 py-2">J&apos;ai remis l&apos;article à l&apos;acheteur</button>
               </form>
             )}
             {ventes && o.status === "shipped" && (
