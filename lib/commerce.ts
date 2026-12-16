@@ -16,7 +16,7 @@ import type { RelayPoint, ShipAddress } from "./schema";
 
 /* ───────────── Réglages (table settings, JSON) ───────────── */
 
-async function readJson<T>(key: string, fallback: T): Promise<T> {
+export async function getJson<T>(key: string, fallback: T): Promise<T> {
   try {
     const row = await db.query.settings.findFirst({ where: eq(settings.key, key) });
     if (!row) return fallback;
@@ -35,10 +35,10 @@ export async function writeJson(key: string, value: unknown) {
     .onConflictDoUpdate({ target: settings.key, set: { value: v, updatedAt: new Date() } });
 }
 
-export const getProtectConfig = () => readJson<ProtectConfig>("protect", DEFAULT_PROTECT);
+export const getProtectConfig = () => getJson<ProtectConfig>("protect", DEFAULT_PROTECT);
 
 export async function getShippingConfig(): Promise<ShippingConfig> {
-  const c = await readJson<ShippingConfig>("shipping", DEFAULT_SHIPPING);
+  const c = await getJson<ShippingConfig>("shipping", DEFAULT_SHIPPING);
   return {
     ...c,
     methods: { ...DEFAULT_SHIPPING.methods, ...c.methods },
@@ -134,12 +134,12 @@ export async function quotesFor(opts: {
     if (cfg.methods.relais) {
       const s = pick(list, true, /mondial/i);
       if (s)
-        quotes.push({ method: "relais", cents: withMargin(cfg, s.price!.total_price!), carrier: s.carrier_name, service: s.name, serviceId: String(s.id), delay: s.transit_time, payee: "platform" });
+        quotes.push({ method: "relais", cents: withMargin(cfg, s.price!.total_price!), costCents: Math.round(s.price!.total_price! * 100), carrier: s.carrier_name, service: s.name, serviceId: String(s.id), delay: s.transit_time, payee: "platform" });
     }
     if (cfg.methods.domicile) {
       const s = pick(list, false, /colissimo/i);
       if (s)
-        quotes.push({ method: "domicile", cents: withMargin(cfg, s.price!.total_price!), carrier: s.carrier_name, service: s.name, serviceId: String(s.id), delay: s.transit_time, payee: "platform" });
+        quotes.push({ method: "domicile", cents: withMargin(cfg, s.price!.total_price!), costCents: Math.round(s.price!.total_price! * 100), carrier: s.carrier_name, service: s.name, serviceId: String(s.id), delay: s.transit_time, payee: "platform" });
     }
     const hand = grid.find((g) => g.method === "main_propre");
     if (hand) quotes.push(hand);

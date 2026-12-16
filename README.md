@@ -20,6 +20,11 @@
 - **Tunnel d'achat complet** (/acheter) : livraison (point relais Mondial Relay, domicile, main propre), coordonnées, récapitulatif et paiement, puis page de suivi de commande
 - **Hallyu Ready Protect** : frais de protection acheteur réglables dans l'admin (taux, part fixe, minimum, maximum, offert sous un prix), par univers et par annonce (Auto / Toujours / Offert, aussi en lot)
 - **Livraison** : grille de tarifs réglable dans l'admin, ou tarifs en direct via l'API Packlink PRO (avec marge) et création automatique du brouillon d'envoi
+- **Séquestre** : l'argent reste bloqué jusqu'à la confirmation de l'acheteur, au délai réglable (libération automatique chaque matin) ou à la décision de l'admin
+- **Litiges** : l'acheteur signale un problème avec photos, échanges acheteur / vendeur / Hallyu Ready, décision de l'admin (remboursement total ou partiel, paiement du vendeur, clôture)
+- **Remboursements** via Stripe, totaux ou partiels, avec remise en ligne de l'annonce et reprise de la somme au vendeur si besoin
+- **Revenus et marges** : Hallyu Ready Protect, marge livraison, volume, remboursements, par mois et par univers
+- **Modération des articles** : vérification des nouveaux vendeurs ou de toutes les annonces, mots surveillés, paiement hors plateforme, approbation ou refus motivé
 - **Faire une offre** : l'acheteur propose un prix (minimum 40 %), le vendeur accepte, refuse ou fait une contre-offre ; une offre acceptée permet d'acheter à ce prix pendant 48 h
 - **Favoris** (cœur sur chaque annonce), page Mes favoris, alerte en cas de baisse de prix
 - **Modification complète d'une annonce** (titre, description, photos, état, mode de vente, prix, ville)
@@ -103,6 +108,7 @@ Variables d'environnement facultatives (Vercel → Settings → Environment Vari
 | Variable | Rôle |
 | --- | --- |
 | `PACKLINK_API_KEY` | Clé API Packlink PRO (pro.packlink.com → Paramètres → Packlink PRO API key). Active les tarifs en direct et les bordereaux prépayés. Choisis ensuite « Packlink PRO » dans Admin → Livraison. |
+| `CRON_SECRET` | Protège la libération automatique du séquestre (tâche quotidienne Vercel définie dans `vercel.json`). |
 | `NEXT_PUBLIC_MONDIAL_RELAY_BRAND` | Ton code enseigne Mondial Relay, pour le widget de choix du point relais. Sans lui, le code de test Mondial Relay est utilisé. |
 
 Sans Packlink : l'acheteur paie les frais de port de ta grille, le vendeur achète l'envoi lui-même et ces frais lui sont reversés à la réception.

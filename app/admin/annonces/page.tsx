@@ -76,7 +76,7 @@ export default async function AdminListings({ searchParams }: { searchParams: SP
                 <AutoSubmitSelect name="protect" defaultValue={x.protect} label={`Protect ${x.title}`} options={[["auto", "Auto"], ["on", "Toujours"], ["off", "Offert"]]} />
               </form>
             </td>
-            <td className="px-4 py-3"><Status value={x.status} /></td>
+            <td className="px-4 py-3"><Status value={x.status === "pending" ? "moderation" : x.status} /></td>
             <td className="px-4 py-3 text-right">
               {(x.status === "active" || x.status === "removed") && (
                 <form action={adminSetListingStatus}>

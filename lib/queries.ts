@@ -133,6 +133,7 @@ export async function getListing(id: number) {
       sellerZip: users.shipZip,
       parcel: listings.parcel,
       protect: listings.protect,
+      moderationNote: listings.moderationNote,
     })
     .from(listings)
     .innerJoin(users, eq(users.id, listings.sellerId))

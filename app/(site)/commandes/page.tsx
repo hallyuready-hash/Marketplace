@@ -19,6 +19,7 @@ const STATUS: Record<string, string> = {
   paid: "Payé · à expédier",
   shipped: "Expédié",
   delivered: "Reçu · terminé",
+  refunded: "Remboursée",
   cancelled: "Annulé",
 };
 
@@ -133,7 +134,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
               <form action={confirmDelivery} className="mt-3">
                 <input type="hidden" name="orderId" value={o.id} />
                 <button className="btn w-full">J&apos;ai reçu l&apos;article, tout est OK</button>
-                <p className="mt-1 text-[11px] text-stone">Un problème ? Ne confirme pas et contacte le support.</p>
+                <p className="mt-1 text-[11px] text-stone">
+                  Un problème ? Ne confirme pas et <Link href={`/commande/${o.id}`} className="underline">ouvre un litige</Link>.
+                </p>
               </form>
             )}
             {o.status === "delivered" && !reviewed.has(o.id) && (

@@ -15,7 +15,7 @@ const MONEY = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
 export async function onOrderPaid(orderId: number, chargeId: string | null) {
   const o = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
   if (!o || o.status !== "pending") return;
-  await db.update(orders).set({ status: "paid", chargeId }).where(eq(orders.id, o.id));
+  await db.update(orders).set({ status: "paid", chargeId, paidAt: new Date() }).where(eq(orders.id, o.id));
   const l = await db.query.listings.findFirst({ where: eq(listings.id, o.listingId) });
   await db.update(listings).set({ status: "sold" }).where(eq(listings.id, o.listingId));
 

@@ -1,0 +1,3 @@
+{
+  "crons": [{ "path": "/api/cron/sequestre", "schedule": "0 6 * * *" }]
+}

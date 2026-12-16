@@ -4,12 +4,17 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { and, eq, or } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { listings, orders, users } from "@/lib/schema";
+import { disputeMessages, disputes, listings, orders, users } from "@/lib/schema";
 import { requireUser } from "@/lib/auth";
 import { euros } from "@/lib/format";
 import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import Shield from "@/components/Shield";
 import Flash from "@/components/Flash";
+import DisputeThread from "@/components/DisputeThread";
+import { openDisputeAction } from "@/app/actions";
+import { DISPUTE_REASONS } from "@/lib/safety";
+import { autoReleaseAt, getEscrowConfig } from "@/lib/escrow";
+import { asc } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Ma commande", robots: { index: false } };
@@ -32,6 +37,17 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
   if (!row) notFound();
   const { o } = row;
   const isBuyer = o.buyerId === user.id;
+  const dispute = await db.query.disputes.findFirst({ where: eq(disputes.orderId, o.id) });
+  const thread = dispute
+    ? await db
+        .select({ id: disputeMessages.id, role: disputeMessages.role, body: disputeMessages.body, images: disputeMessages.images, createdAt: disputeMessages.createdAt, pseudo: users.pseudo })
+        .from(disputeMessages)
+        .innerJoin(users, eq(users.id, disputeMessages.authorId))
+        .where(eq(disputeMessages.disputeId, dispute.id))
+        .orderBy(asc(disputeMessages.createdAt))
+    : [];
+  const releaseAt = autoReleaseAt(o, await getEscrowConfig());
+  const inEscrow = ["paid", "shipped"].includes(o.status) && !o.releasedAt;
   const method = (o.shippingMethod ?? "domicile") as ShipMethod;
   const stepIdx = STATUS.indexOf(o.status);
   const steps = [
@@ -46,6 +62,12 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
       {o.status === "pending" && (
         <div className="mb-5 rounded-[10px] bg-muted px-4 py-3 text-[14px] font-semibold">Paiement en cours de confirmation…</div>
       )}
+      {o.status === "refunded" && (
+        <div className="mb-5 rounded-[10px] bg-muted px-4 py-3 text-[14px] font-semibold">Commande remboursée ({euros(o.refundedCents)}).</div>
+      )}
+      {o.refundedCents > 0 && o.status !== "refunded" && (
+        <div className="mb-5 rounded-[10px] bg-muted px-4 py-3 text-[14px] font-semibold">Remboursement partiel : {euros(o.refundedCents)}.</div>
+      )}
       {o.status === "cancelled" && (
         <div className="mb-5 rounded-[10px] bg-muted px-4 py-3 text-[14px] font-semibold">Commande annulée, aucun montant n&apos;a été débité.</div>
       )}
@@ -56,7 +78,7 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
       </h1>
 
       {/* Étapes */}
-      {o.status !== "cancelled" && o.status !== "pending" && (
+      {!["cancelled", "pending", "refunded"].includes(o.status) && (
         <ol className="mt-6 grid gap-3 sm:grid-cols-3">
           {steps.map(([t, d], i) => (
             <li key={t} className={`rounded-[12px] border p-4 ${i <= stepIdx ? "border-ink" : "border-line text-stone"}`}>
@@ -105,6 +127,50 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
             {method === "main_propre" && <p>À convenir avec {isBuyer ? "le vendeur" : "l'acheteur"} par message. Ne remets jamais l&apos;article sans que la commande soit payée.</p>}
             {o.tracking && <p className="mt-2">Suivi : <strong>{o.tracking}</strong></p>}
           </section>
+
+          {inEscrow && (
+            <p className="flex items-start gap-2 rounded-[12px] bg-muted p-4 text-[14px]">
+              <Shield size={18} className="mt-0.5 shrink-0 text-seal" />
+              <span>
+                <strong>Argent bloqué par Hallyu Ready Protect.</strong>{" "}
+                {dispute?.status === "open"
+                  ? "Le paiement au vendeur est suspendu pendant l'examen du litige."
+                  : releaseAt
+                    ? `Sans réclamation, il sera versé au vendeur le ${releaseAt.toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" })}.`
+                    : "Il sera versé au vendeur après la confirmation de réception."}
+              </span>
+            </p>
+          )}
+
+          {dispute && (
+            <DisputeThread dispute={dispute} messages={thread} retour={`/commande/${o.id}`} canPost={true} />
+          )}
+
+          {isBuyer && inEscrow && !dispute && (
+            <details className="rounded-[12px] border border-line">
+              <summary className="cursor-pointer px-4 py-3 font-bold">Un problème avec ta commande ?</summary>
+              <form action={openDisputeAction} className="space-y-3 border-t border-line p-4">
+                <input type="hidden" name="orderId" value={o.id} />
+                <label className="block">
+                  <span className="text-[13px] font-semibold">Motif</span>
+                  <select name="reason" required className="field mt-1" defaultValue="">
+                    <option value="" disabled>Choisir…</option>
+                    {Object.entries(DISPUTE_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-[13px] font-semibold">Explique ce qui ne va pas</span>
+                  <textarea name="message" required minLength={10} rows={4} className="field mt-1" placeholder="Ce que tu as reçu, ce qui manque, l'état du colis…" />
+                </label>
+                <label className="block">
+                  <span className="text-[13px] font-semibold">Photos (colis, article, étiquette)</span>
+                  <input type="file" name="photos" accept="image/*" multiple className="mt-1 block text-[13px]" />
+                </label>
+                <p className="text-[12px] text-stone">Le paiement au vendeur est suspendu immédiatement. Notre équipe tranche sous 48 h ouvrées.</p>
+                <button className="btn bg-seal hover:bg-seal/90">Ouvrir un litige</button>
+              </form>
+            </details>
+          )}
 
           <div className="flex flex-wrap gap-2">
             <Link href={isBuyer ? "/commandes" : "/commandes?vue=ventes"} className="btn">

@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { db } from "./db";
-import { notifications, wishes, follows, requests, type Listing } from "./schema";
+import { notifications, users, wishes, follows, requests, type Listing } from "./schema";
 
 export async function notify(
   userId: number,
@@ -11,6 +11,14 @@ export async function notify(
   href?: string
 ) {
   await db.insert(notifications).values({ userId, type, title, body, href });
+}
+
+/** Notification au compte administrateur (ADMIN_EMAIL), s'il existe */
+export async function notifyAdmin(type: string, title: string, body?: string, href?: string) {
+  const email = process.env.ADMIN_EMAIL?.toLowerCase().trim();
+  if (!email) return;
+  const admin = await db.query.users.findFirst({ where: (u, { sql }) => sql`lower(${u.email}) = ${email}` });
+  if (admin) await notify(admin.id, type, title, body, href);
 }
 
 /**

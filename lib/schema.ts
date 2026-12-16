@@ -99,7 +99,9 @@ export const listings = pgTable(
     parcel: text("parcel").notNull().default("M"),
     // Hallyu Ready Protect : auto (règles de l'admin) | on (toujours) | off (offert)
     protect: text("protect").notNull().default("auto"),
-    // active | reserved | sold | traded | removed
+    // Motif de refus de la modération
+    moderationNote: text("moderation_note"),
+    // pending (en modération) | rejected | active | reserved | sold | traded | removed
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
@@ -187,6 +189,15 @@ export const orders = pgTable("orders", {
   shippingAddress: jsonb("shipping_address").$type<ShipAddress | null>(),
   relayPoint: jsonb("relay_point").$type<RelayPoint | null>(),
   packlinkRef: text("packlink_ref"),
+  // Coût réel de l'envoi (tarif Packlink avant marge), pour calculer la marge livraison
+  shippingCostCents: integer("shipping_cost_cents"),
+  // Séquestre
+  paidAt: timestamp("paid_at"),
+  shippedAt: timestamp("shipped_at"),
+  releasedAt: timestamp("released_at"),
+  // manuel | auto | acheteur
+  releasedBy: text("released_by"),
+  refundedCents: integer("refunded_cents").notNull().default(0),
   demo: boolean("demo").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -422,4 +433,64 @@ export const offers = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("offers_listing_idx").on(t.listingId, t.status), index("offers_buyer_idx").on(t.buyerId, t.status)]
+);
+
+
+/** Litiges sur une commande : ouverts par l'acheteur, tranchés par l'admin */
+export const disputes = pgTable(
+  "disputes",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    openedBy: integer("opened_by")
+      .notNull()
+      .references(() => users.id),
+    // non_recu | non_conforme | abime | contrefacon | autre
+    reason: text("reason").notNull(),
+    // open | resolved_refund | resolved_release | closed
+    status: text("status").notNull().default("open"),
+    resolution: text("resolution"),
+    refundCents: integer("refund_cents"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at"),
+  },
+  (t) => [uniqueIndex("disputes_order_idx").on(t.orderId), index("disputes_status_idx").on(t.status)]
+);
+
+export const disputeMessages = pgTable(
+  "dispute_messages",
+  {
+    id: serial("id").primaryKey(),
+    disputeId: integer("dispute_id")
+      .notNull()
+      .references(() => disputes.id, { onDelete: "cascade" }),
+    authorId: integer("author_id")
+      .notNull()
+      .references(() => users.id),
+    // acheteur | vendeur | hallyu
+    role: text("role").notNull(),
+    body: text("body").notNull(),
+    images: jsonb("images").$type<string[]>().notNull().default([]),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("dispute_messages_idx").on(t.disputeId, t.createdAt)]
+);
+
+/** Remboursements (totaux ou partiels) */
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    amountCents: integer("amount_cents").notNull(),
+    reason: text("reason").notNull(),
+    stripeRefundId: text("stripe_refund_id"),
+    adminId: integer("admin_id").references(() => users.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("refunds_order_idx").on(t.orderId)]
 );

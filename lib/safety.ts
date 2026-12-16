@@ -25,3 +25,12 @@ export const REPORT_REASONS = [
   "Prix ou annonce abusive",
   "Autre",
 ];
+
+/** Motifs de litige sur une commande */
+export const DISPUTE_REASONS: Record<string, string> = {
+  non_recu: "Colis non reçu",
+  non_conforme: "Article différent de l'annonce",
+  abime: "Article abîmé",
+  contrefacon: "Article contrefait",
+  autre: "Autre problème",
+};

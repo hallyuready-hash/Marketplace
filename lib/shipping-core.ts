@@ -62,6 +62,8 @@ export const DEFAULT_SHIPPING: ShippingConfig = {
 export type Quote = {
   method: ShipMethod;
   cents: number;
+  /** Coût réel (Packlink, avant marge) */
+  costCents?: number;
   carrier: string;
   service: string;
   serviceId?: string;

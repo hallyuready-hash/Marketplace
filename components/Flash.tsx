@@ -20,6 +20,13 @@ const OK: Record<string, string> = {
   offre_contre: "Contre-offre envoyée à l'acheteur.",
   offre_refusee: "Offre refusée.",
   offre_annulee: "Offre annulée.",
+  verification: "Annonce envoyée ! Elle est relue par notre équipe avant publication, en général en moins de 24 h.",
+  litige: "Problème signalé. Le paiement au vendeur est suspendu et notre équipe va étudier ta demande.",
+  message: "Message envoyé.",
+  libere: "Fonds libérés au vendeur.",
+  rembourse: "Remboursement effectué.",
+  publiee: "Annonce approuvée et publiée.",
+  refusee: "Annonce refusée, le vendeur a été prévenu.",
   "1": "C'est fait.",
 };
 

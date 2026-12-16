@@ -5,9 +5,13 @@ import { usePathname } from "next/navigation";
 
 const ITEMS = [
   ["/admin", "Tableau de bord"],
+  ["/admin/revenus", "Revenus et marges"],
+  ["/admin/moderation", "Modération"],
   ["/admin/annonces", "Annonces"],
   ["/admin/signalements", "Signalements"],
   ["/admin/commandes", "Commandes"],
+  ["/admin/sequestre", "Séquestre"],
+  ["/admin/litiges", "Litiges"],
   ["/admin/protect", "Hallyu Ready Protect"],
   ["/admin/livraison", "Livraison"],
   ["/admin/utilisateurs", "Utilisateurs"],

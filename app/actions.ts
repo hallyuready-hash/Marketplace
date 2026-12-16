@@ -22,6 +22,8 @@ import {
   settings,
   favorites,
   offers,
+  disputes,
+  disputeMessages,
   conversations,
   messages,
   reports,
@@ -33,15 +35,24 @@ import {
 import { createSession, destroySession, isAdmin, requireUser } from "@/lib/auth";
 import { CONDITIONS, FAN_SUBCATEGORIES, cityBySlug, universeBySlug, VERSIONS } from "@/lib/constants";
 import { siteUrl } from "@/lib/format";
-import { notify, notifyNewListing } from "@/lib/notify";
+import { notify, notifyAdmin, notifyNewListing } from "@/lib/notify";
 import { stripe, stripeEnabled } from "@/lib/stripe";
-import { REPORT_REASONS } from "@/lib/safety";
+import { DISPUTE_REASONS, REPORT_REASONS, offPlatformRisk } from "@/lib/safety";
 import { IMAGE_SLOTS, TEXT_SLOTS } from "@/lib/settings";
 import { expired, finalCents, minOfferCents, offerExpiry, parseEuros } from "@/lib/offers";
 import { getProtectConfig, getShippingConfig, quoteOne, writeJson } from "@/lib/commerce";
 import { protectCents, type ProtectConfig } from "@/lib/protect-core";
 import { PARCELS, defaultParcel, type ParcelSize, type ShipMethod, type ShippingConfig } from "@/lib/shipping-core";
-import { onOrderPaid, sellerPayoutCents } from "@/lib/orders";
+import { onOrderPaid } from "@/lib/orders";
+import {
+  DEFAULT_MODERATION,
+  needsModeration,
+  openDispute,
+  refundOrder,
+  releaseFunds,
+  type EscrowConfig,
+  type ModerationConfig,
+} from "@/lib/escrow";
 import type { RelayPoint, ShipAddress } from "@/lib/schema";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -182,10 +193,14 @@ export async function createListing(fd: FormData) {
   if (/^\d{5}$/.test(shipZip) && shipZip !== u.shipZip) await db.update(users).set({ shipZip }).where(eq(users.id, u.id));
 
   const images = await uploadImages(fd, u.id);
+  const description = s(fd, "description").slice(0, 2000);
+  const modReason = await needsModeration(u.id, `${title} ${description}`, offPlatformRisk(description));
   const [l] = await db
     .insert(listings)
     .values({
       sellerId: u.id,
+      status: modReason ? "pending" : "active",
+      moderationNote: modReason,
       title,
       description: s(fd, "description").slice(0, 2000) || null,
       universe,
@@ -203,6 +218,11 @@ export async function createListing(fd: FormData) {
       parcel: PARCELS.some((p) => p.v === s(fd, "parcel")) ? s(fd, "parcel") : defaultParcel(subcategory),
     })
     .returning();
+  if (modReason) {
+    await notifyAdmin("moderation", "Annonce à vérifier", `${title} · ${modReason}`, "/admin/moderation");
+    revalidatePath("/admin/moderation");
+    redirect(`/annonce/${l.id}?ok=verification`);
+  }
   await notifyNewListing(l, title);
   // Annonce créée en réponse à une recherche « Je cherche » : on la propose directement
   const demande = n(fd, "demande");
@@ -411,6 +431,7 @@ export async function checkout(fd: FormData) {
       shippingCarrier: quote!.carrier || null,
       shippingService: quote!.serviceId ? `${quote!.serviceId}|${quote!.service}` : quote!.service,
       shippingPayee: quote!.payee,
+      shippingCostCents: quote!.costCents ?? null,
       shippingAddress: address,
       relayPoint: relay,
       status: "pending",
@@ -452,7 +473,7 @@ export async function markShipped(fd: FormData) {
   if (!id || !tracking) back("/commandes?vue=ventes", "Indique le numéro de suivi.");
   const [o] = await db
     .update(orders)
-    .set({ status: "shipped", tracking })
+    .set({ status: "shipped", tracking, shippedAt: new Date() })
     .where(and(eq(orders.id, id!), eq(orders.sellerId, u.id), eq(orders.status, "paid")))
     .returning();
   if (o) await notify(o.buyerId, "envoi", "Ton colis est en route", `Suivi : ${tracking}`, "/commandes");
@@ -467,23 +488,12 @@ export async function confirmDelivery(fd: FormData) {
     where: and(eq(orders.id, id), eq(orders.buyerId, u.id)),
   });
   if (!o || o.status !== "shipped") back("/commandes", "Cette commande ne peut pas être confirmée.");
-
-  let transferId: string | null = null;
-  if (!o!.demo && stripeEnabled()) {
-    const seller = await db.query.users.findFirst({ where: eq(users.id, o!.sellerId) });
-    if (!seller?.stripeAccountId) back("/commandes", "Compte vendeur introuvable, contacte le support.");
-    const t = await stripe().transfers.create({
-      amount: sellerPayoutCents(o!),
-      currency: "eur",
-      destination: seller!.stripeAccountId!,
-      transfer_group: `order_${o!.id}`,
-      ...(o!.chargeId ? { source_transaction: o!.chargeId } : {}),
-    });
-    transferId = t.id;
+  try {
+    await releaseFunds(o!.id, "acheteur");
+  } catch (e) {
+    back("/commandes", (e as Error).message);
   }
-  await db.update(orders).set({ status: "delivered", transferId }).where(eq(orders.id, o!.id));
   await addListingToCollection(u.id, o!.listingId, "achat");
-  await notify(o!.sellerId, "paiement", "Réception confirmée : ton argent est versé", undefined, "/commandes?vue=ventes");
   revalidatePath("/commandes");
   redirect("/commandes?ok=recu");
 }
@@ -1133,6 +1143,8 @@ export async function updateListing(fd: FormData) {
   const keep = fd.getAll("keep").map(String).filter((x) => l!.images.includes(x));
   const added = await uploadImages(fd, u.id);
   const title = s(fd, "title").slice(0, 90) || l!.title;
+  const desc = s(fd, "description").slice(0, 2000);
+  const recheck = await needsModeration(u.id, `${title} ${desc}`, offPlatformRisk(desc), true);
   await db
     .update(listings)
     .set({
@@ -1145,8 +1157,13 @@ export async function updateListing(fd: FormData) {
       ...(PARCELS.some((p) => p.v === s(fd, "parcel")) ? { parcel: s(fd, "parcel") } : {}),
       images: [...keep, ...added].slice(0, 4),
       official: l!.universe === "creations" ? false : fd.get("official") === "on",
+      ...(recheck ? { status: "pending", moderationNote: recheck } : {}),
     })
     .where(eq(listings.id, l!.id));
+  if (recheck) {
+    await notifyAdmin("moderation", "Annonce modifiée à vérifier", `${title} · ${recheck}`, "/admin/moderation");
+    redirect(`/annonce/${l!.id}?ok=verification`);
+  }
   if (l!.priceCents && priceCents && priceCents < l!.priceCents) {
     await notifyPriceDrop(l!.id, u.id, title, priceCents);
     await notifyNewListing({ ...l!, priceCents }, `${title} · prix en baisse`);
@@ -1329,4 +1346,145 @@ export async function adminBulkProtect(fd: FormData) {
   if (!ids.length || !["auto", "on", "off"].includes(v)) return;
   await db.update(listings).set({ protect: v }).where(inArray(listings.id, ids));
   revalidatePath("/admin/annonces");
+}
+
+/* ───────────── Litiges ───────────── */
+
+
+export async function openDisputeAction(fd: FormData) {
+  const id = n(fd, "orderId") ?? 0;
+  const path = `/commande/${id}`;
+  const u = await requireUser(path);
+  const o = await db.query.orders.findFirst({ where: and(eq(orders.id, id), eq(orders.buyerId, u.id)) });
+  if (!o || !["paid", "shipped"].includes(o.status) || o.releasedAt) back(path, "Un litige ne peut plus être ouvert sur cette commande.");
+  const reason = s(fd, "reason");
+  const body = s(fd, "message").slice(0, 2000);
+  if (!DISPUTE_REASONS[reason]) back(path, "Choisis le motif du problème.");
+  if (body.length < 10) back(path, "Explique le problème en quelques mots.");
+  if (await db.query.disputes.findFirst({ where: eq(disputes.orderId, id) })) back(path, "Un litige existe déjà pour cette commande.");
+  const images = await uploadImages(fd, u.id);
+  const [d] = await db.insert(disputes).values({ orderId: id, openedBy: u.id, reason }).returning();
+  await db.insert(disputeMessages).values({ disputeId: d.id, authorId: u.id, role: "acheteur", body, images });
+  await notify(o!.sellerId, "litige", "Un problème a été signalé sur ta vente", DISPUTE_REASONS[reason], `/commande/${id}`);
+  await notifyAdmin("litige", `Litige ouvert · commande ${id}`, DISPUTE_REASONS[reason], `/admin/litiges/${d.id}`);
+  redirect(`${path}?ok=litige`);
+}
+
+export async function postDisputeMessage(fd: FormData) {
+  const id = n(fd, "disputeId") ?? 0;
+  const retour = s(fd, "retour") || "/";
+  const u = await requireUser(retour);
+  const d = await db.query.disputes.findFirst({ where: eq(disputes.id, id) });
+  if (!d || d.status !== "open") back(retour, "Ce litige est clos.");
+  const o = await db.query.orders.findFirst({ where: eq(orders.id, d!.orderId) });
+  const admin = isAdmin(u);
+  const role = admin && s(fd, "asAdmin") === "1" ? "hallyu" : o!.buyerId === u.id ? "acheteur" : o!.sellerId === u.id ? "vendeur" : admin ? "hallyu" : null;
+  if (!role) back(retour, "Accès refusé.");
+  const body = s(fd, "body").slice(0, 2000);
+  if (!body) back(retour, "Message vide.");
+  const images = await uploadImages(fd, u.id);
+  await db.insert(disputeMessages).values({ disputeId: id, authorId: u.id, role: role!, body, images });
+  const label = role === "hallyu" ? "Hallyu Ready" : role === "acheteur" ? "L'acheteur" : "Le vendeur";
+  for (const who of [o!.buyerId, o!.sellerId]) if (who !== u.id) await notify(who, "litige", `${label} a répondu au litige`, body.slice(0, 80), `/commande/${o!.id}`);
+  if (role !== "hallyu") await notifyAdmin("litige", `Nouveau message · litige ${id}`, body.slice(0, 80), `/admin/litiges/${id}`);
+  redirect(`${retour}${retour.includes("?") ? "&" : "?"}ok=message`);
+}
+
+/* ───────────── Admin : séquestre, remboursements, litiges ───────────── */
+
+export async function adminReleaseFunds(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "orderId") ?? 0;
+  const retour = s(fd, "retour") || `/admin/commandes/${id}`;
+  try {
+    await releaseFunds(id, "manuel");
+  } catch (e) {
+    back(retour, (e as Error).message);
+  }
+  revalidatePath("/admin/sequestre");
+  redirect(`${retour}${retour.includes("?") ? "&" : "?"}ok=libere`);
+}
+
+export async function adminRefund(fd: FormData) {
+  const admin = await requireAdmin();
+  const id = n(fd, "orderId") ?? 0;
+  const retour = s(fd, "retour") || `/admin/commandes/${id}`;
+  const amount = parseEuros(s(fd, "amount"));
+  const reason = s(fd, "reason").slice(0, 500);
+  if (!amount) back(retour, "Indique le montant à rembourser.");
+  if (!reason) back(retour, "Indique le motif du remboursement.");
+  try {
+    await refundOrder({
+      orderId: id,
+      amountCents: amount!,
+      reason,
+      adminId: admin.id,
+      relist: s(fd, "relist") === "1",
+      recoverFromSeller: s(fd, "recover") === "1",
+    });
+  } catch (e) {
+    back(retour, (e as Error).message);
+  }
+  revalidatePath("/admin/sequestre");
+  redirect(`${retour}${retour.includes("?") ? "&" : "?"}ok=rembourse`);
+}
+
+export async function adminCloseDispute(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "disputeId") ?? 0;
+  const note = s(fd, "resolution").slice(0, 500) || "Litige clos sans remboursement";
+  const d = await db.query.disputes.findFirst({ where: eq(disputes.id, id) });
+  if (!d) return;
+  await db.update(disputes).set({ status: "closed", resolution: note, resolvedAt: new Date() }).where(eq(disputes.id, id));
+  const o = await db.query.orders.findFirst({ where: eq(orders.id, d.orderId) });
+  if (o) for (const who of [o.buyerId, o.sellerId]) await notify(who, "litige", "Litige clos", note, `/commande/${o.id}`);
+  redirect(`/admin/litiges/${id}?ok=1`);
+}
+
+export async function adminSaveEscrow(fd: FormData) {
+  await requireAdmin();
+  const days = (k: string, d: number) => Math.min(60, Math.max(1, parseInt(s(fd, k), 10) || d));
+  const cfg: EscrowConfig = { autoReleaseDays: days("autoReleaseDays", 7), handoverDays: days("handoverDays", 2) };
+  await writeJson("escrow", cfg);
+  redirect("/admin/sequestre?ok=1");
+}
+
+/* ───────────── Admin : modération ───────────── */
+
+export async function adminSaveModeration(fd: FormData) {
+  await requireAdmin();
+  const mode = s(fd, "mode");
+  const cfg: ModerationConfig = {
+    mode: mode === "all" || mode === "off" ? mode : "new",
+    newSellerCount: Math.min(20, Math.max(1, parseInt(s(fd, "newSellerCount"), 10) || DEFAULT_MODERATION.newSellerCount)),
+    keywords: s(fd, "keywords")
+      .split(/[\n,]/)
+      .map((k) => k.trim())
+      .filter(Boolean)
+      .slice(0, 100),
+    offPlatform: s(fd, "offPlatform") === "1",
+  };
+  await writeJson("moderation", cfg);
+  redirect("/admin/moderation?ok=1");
+}
+
+export async function adminModerateListing(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "id") ?? 0;
+  const decision = s(fd, "decision");
+  const note = s(fd, "note").slice(0, 300);
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, id) });
+  if (!l || l.status !== "pending") back("/admin/moderation", "Annonce déjà traitée.");
+  if (decision === "approve") {
+    await db.update(listings).set({ status: "active", moderationNote: null }).where(eq(listings.id, id));
+    await notify(l!.sellerId, "annonce", "Ton annonce est en ligne", l!.title, `/annonce/${id}`);
+    await notifyNewListing({ ...l!, status: "active" }, l!.title);
+  } else {
+    if (!note) back("/admin/moderation", "Indique le motif du refus pour le vendeur.");
+    await db.update(listings).set({ status: "rejected", moderationNote: note }).where(eq(listings.id, id));
+    await notify(l!.sellerId, "annonce", "Annonce refusée", `${l!.title} · ${note}`, "/compte/annonces");
+  }
+  revalidatePath("/admin/moderation");
+  revalidatePath("/");
+  redirect(`/admin/moderation?ok=${decision === "approve" ? "publiee" : "refusee"}`);
 }

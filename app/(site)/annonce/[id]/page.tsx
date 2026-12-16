@@ -6,7 +6,7 @@ import { and, avg, count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { favorites, reviews } from "@/lib/schema";
 import { getListing, searchListings } from "@/lib/queries";
-import { currentUser } from "@/lib/auth";
+import { currentUser, isAdmin } from "@/lib/auth";
 import { euros, siteUrl, timeAgo } from "@/lib/format";
 import { getProtectConfig, getShippingConfig, packlinkReady } from "@/lib/commerce";
 import { protectCents } from "@/lib/protect-core";
@@ -46,6 +46,8 @@ export default async function ListingPage({ params, searchParams }: { params: P;
   const l = await getListing(id);
   if (!l || l.status === "removed") notFound();
   const user = await currentUser();
+  // En modération ou refusée : visible seulement par le vendeur et l'admin
+  if ((l.status === "pending" || l.status === "rejected") && user?.id !== l.sellerId && !isAdmin(user)) notFound();
   const [[rating], similar, [favCount], myFav] = await Promise.all([
     db
       .select({ n: count(), avg: avg(reviews.rating) })
@@ -121,6 +123,18 @@ export default async function ListingPage({ params, searchParams }: { params: P;
         </div>
       )}
       <Flash erreur={sp.erreur} ok={sp.ok} />
+      {l.status === "pending" && (
+        <div className="mb-5 rounded-[10px] border border-ink bg-muted px-4 py-3 text-[14px]">
+          <p className="font-bold">Annonce en cours de vérification</p>
+          <p className="text-stone">Notre équipe la relit avant publication, en général en moins de 24 h. Tu seras prévenu·e dès qu&apos;elle sera en ligne.</p>
+        </div>
+      )}
+      {l.status === "rejected" && (
+        <div className="mb-5 rounded-[10px] border border-alert/30 bg-alert/10 px-4 py-3 text-[14px]">
+          <p className="font-bold text-alert">Annonce refusée</p>
+          <p>{l.moderationNote}</p>
+        </div>
+      )}
       <nav className="mb-4 flex flex-wrap gap-1 text-[13px] text-stone">
         <Link href="/" className="hover:text-ink">Accueil</Link> /
         {l.subcategory === "Photocards" ? <Link href="/photocards" className="hover:text-ink">Photocards</Link> : <Link href={`/u/${l.universe}`} className="hover:text-ink">{l.subcategory}</Link>}

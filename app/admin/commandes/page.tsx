@@ -29,7 +29,7 @@ export default async function AdminOrders() {
         <Table head={["Commande", "Acheteur → vendeur", "Article", "Protect", "Livraison", "Suivi", "Statut"]}>
           {rows.map(({ o, title, buyer, seller }) => (
             <tr key={o.id}>
-              <td className="px-4 py-3"><Link href={`/annonce/${o.listingId}`} className="font-semibold hover:underline">#{o.id} {title}</Link><p className="text-[12px] text-stone">{timeAgo(o.createdAt)}{o.demo ? " · démo" : ""}</p></td>
+              <td className="px-4 py-3"><Link href={`/admin/commandes/${o.id}`} className="font-semibold hover:underline">n° {o.id} · {title}</Link><p className="text-[12px] text-stone">{timeAgo(o.createdAt)}{o.demo ? " · démo" : ""}</p></td>
               <td className="px-4 py-3">@{buyer} → @{seller}</td>
               <td className="px-4 py-3">{euros(o.itemCents)}</td>
               <td className="px-4 py-3">{o.feeCents ? euros(o.feeCents) : "Offert"}</td>

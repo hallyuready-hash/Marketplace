@@ -15,6 +15,7 @@ type SP = Promise<Record<string, string | undefined>>;
 
 const TABS: [string, string, string[]][] = [
   ["", "En ligne", ["active"]],
+  ["verification", "En vérification", ["pending", "rejected"]],
   ["reservees", "Réservées", ["reserved"]],
   ["terminees", "Vendues / échangées", ["sold", "traded"]],
   ["retirees", "Retirées", ["removed"]],
@@ -68,6 +69,8 @@ export default async function MyListings({ searchParams }: { searchParams: SP })
                   {l.groupId && <span className="rounded bg-muted px-1.5 py-0.5">♥ {interest} fan{interest > 1 ? "s" : ""} intéressé{interest > 1 ? "s" : ""}</span>}
                   {offers > 0 && <span className="rounded bg-jade/10 px-1.5 py-0.5 text-jade">Proposée à {offers} recherche{offers > 1 ? "s" : ""}</span>}
                   {!l.images.length && <span className="rounded bg-seal/10 px-1.5 py-0.5 text-seal">Sans photo</span>}
+                  {l.status === "pending" && <span className="rounded bg-ink px-1.5 py-0.5 text-white">En vérification</span>}
+                  {l.status === "rejected" && <span className="rounded bg-alert/10 px-1.5 py-0.5 text-alert">Refusée : {l.moderationNote}</span>}
                 </span>
               </Link>
               {l.status === "active" && l.mode !== "echange" ? (
