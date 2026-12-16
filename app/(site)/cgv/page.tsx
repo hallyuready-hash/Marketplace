@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import DocPage from "@/components/DocPage";
 import { getProtectConfig, getShippingConfig } from "@/lib/commerce";
+import { getEscrowConfig } from "@/lib/escrow";
 import { describeRule } from "@/lib/protect-core";
 import { PARCELS, cheapestGrid } from "@/lib/shipping-core";
 import { euros } from "@/lib/format";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Conditions générales de vente (CGV)" };
 
 export default async function CGV() {
-  const [pc, sc] = await Promise.all([getProtectConfig(), getShippingConfig()]);
+  const [pc, sc, escrow] = await Promise.all([getProtectConfig(), getShippingConfig(), getEscrowConfig()]);
   const rule = describeRule(pc);
   return (
     <DocPage kicker="Informations légales" title="Conditions générales de vente" draft>
@@ -36,9 +37,17 @@ export default async function CGV() {
       <p>Le détail est affiché avant tout paiement.</p>
       <h2>3. Paiement et séquestre</h2>
       <p>
-        Le paiement s&apos;effectue par carte via Stripe. Le montant est conservé jusqu&apos;à la confirmation de réception par l&apos;acheteur, puis le prix
-        (et, lorsqu&apos;il expédie lui-même, les frais d&apos;envoi) est versé au vendeur. En l&apos;absence de confirmation ou de litige dans un délai de <mark>[X jours]</mark> après la livraison,
-        la réception est réputée confirmée.
+        Le paiement s&apos;effectue par carte via Stripe, ou avec le solde du porte-monnaie (wallet) de l&apos;acheteur. Le montant est conservé jusqu&apos;à la
+        confirmation de réception par l&apos;acheteur, puis le prix (et, lorsqu&apos;il expédie lui-même, les frais d&apos;envoi) est crédité sur le wallet du
+        vendeur. En l&apos;absence de confirmation ou de litige dans un délai de {escrow.autoReleaseDays} jours après l&apos;expédition, la réception est réputée confirmée.
+      </p>
+      <p>
+        Remise en main propre : la réception est confirmée lorsque l&apos;une des parties scanne le QR code (ou saisit le code) présenté par l&apos;autre au
+        moment de la remise. Le paiement est alors crédité immédiatement au vendeur.
+      </p>
+      <p>
+        Le solde du wallet peut être utilisé pour de nouveaux achats ou retiré vers un compte bancaire. Le retrait n&apos;est possible qu&apos;une fois le compte
+        de paiement du membre vérifié (Stripe Connect : identité et coordonnées bancaires).
       </p>
       <h2>4. Droit de rétractation</h2>
       <p>

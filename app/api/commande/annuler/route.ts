@@ -5,6 +5,7 @@ import { listings, orders } from "@/lib/schema";
 import { currentUser } from "@/lib/auth";
 import { stripe, stripeEnabled } from "@/lib/stripe";
 import { siteUrl } from "@/lib/format";
+import { cancelPendingOrder } from "@/lib/wallet";
 
 /** Retour « annuler » depuis Stripe Checkout : libère l'annonce */
 export async function GET(req: Request) {
@@ -23,10 +24,7 @@ export async function GET(req: Request) {
       }
     }
     const fresh = await db.query.orders.findFirst({ where: eq(orders.id, o.id) });
-    if (fresh?.status === "pending") {
-      await db.update(orders).set({ status: "cancelled" }).where(eq(orders.id, o.id));
-      await db.update(listings).set({ status: "active" }).where(eq(listings.id, o.listingId));
-    }
+    if (fresh?.status === "pending") await cancelPendingOrder(o.id);
   }
   return NextResponse.redirect(`${siteUrl()}${o ? `/annonce/${o.listingId}` : "/"}`);
 }

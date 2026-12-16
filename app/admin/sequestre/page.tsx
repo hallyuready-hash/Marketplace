@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { alias } from "drizzle-orm/pg-core";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { disputes, listings, orders, users } from "@/lib/schema";
+import { disputes, listings, orders, users, walletEntries } from "@/lib/schema";
 import { euros } from "@/lib/format";
 import { adminReleaseFunds, adminSaveEscrow } from "@/app/actions";
 import { autoReleaseAt, getEscrowConfig, payoutDue } from "@/lib/escrow";
@@ -29,6 +29,7 @@ export default async function Escrow({ searchParams }: { searchParams: SP }) {
   const open = rows.length
     ? await db.select({ orderId: disputes.orderId, id: disputes.id }).from(disputes).where(and(inArray(disputes.orderId, rows.map((r) => r.o.id)), eq(disputes.status, "open")))
     : [];
+  const [walletTotal] = await db.select({ v: sql<number>`coalesce(sum(${walletEntries.amountCents}), 0)`.mapWith(Number) }).from(walletEntries);
   const disputeOf = new Map(open.map((d) => [d.orderId, d.id]));
   const total = rows.reduce((s, r) => s + r.o.itemCents + r.o.feeCents + r.o.shippingCents - r.o.refundedCents, 0);
   const sellers = rows.reduce((s, r) => s + payoutDue(r.o), 0);
@@ -43,11 +44,12 @@ export default async function Escrow({ searchParams }: { searchParams: SP }) {
       <AdminTitle title="Séquestre" sub="L'argent des acheteurs reste bloqué jusqu'à la réception confirmée, au délai écoulé ou à ta décision" />
       <Flash ok={sp.ok} erreur={sp.erreur} />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Kpi label="Fonds bloqués" value={euros(total)} hint={`${rows.length} commande${rows.length > 1 ? "s" : ""}`} />
         <Kpi label="Dû aux vendeurs" value={euros(sellers)} hint="à verser à la réception" />
         <Kpi label="Gelé par un litige" value={euros(frozen)} hint={`${disputeOf.size} litige${disputeOf.size > 1 ? "s" : ""} ouvert${disputeOf.size > 1 ? "s" : ""}`} />
         <Kpi label="Libération sous 24 h" value={soon.length} hint="automatique, sans litige" />
+        <Kpi label="Soldes des wallets" value={euros(walletTotal.v)} hint="dû aux membres, retirable ou utilisable" />
       </div>
 
       <Card>

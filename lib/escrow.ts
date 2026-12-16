@@ -1,18 +1,19 @@
 import "server-only";
-import { and, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import { disputes, listings, orders, refunds, users } from "./schema";
 import { notify } from "./notify";
 import { stripe, stripeEnabled } from "./stripe";
 import { sellerPayoutCents } from "./orders";
 import { getJson } from "./commerce";
+import { walletMove } from "./wallet";
 
 /* ───────────── Réglages ───────────── */
 
 export type EscrowConfig = {
   /** Libération automatique X jours après l'expédition, sans litige ni confirmation */
   autoReleaseDays: number;
-  /** Délai pour une remise en main propre déclarée par le vendeur */
+  /** (inutilisé depuis la remise par QR code, gardé pour compatibilité) */
   handoverDays: number;
 };
 export const DEFAULT_ESCROW: EscrowConfig = { autoReleaseDays: 7, handoverDays: 2 };
@@ -46,9 +47,9 @@ export function payoutDue(o: typeof orders.$inferSelect) {
 
 /** Date de libération automatique, ou null si rien n'est programmé */
 export function autoReleaseAt(o: typeof orders.$inferSelect, cfg: EscrowConfig) {
-  if (o.status !== "shipped" || o.releasedAt || !o.shippedAt) return null;
-  const days = o.shippingMethod === "main_propre" ? cfg.handoverDays : cfg.autoReleaseDays;
-  return new Date(o.shippedAt.getTime() + days * 86400000);
+  // Main propre : débloqué uniquement par le scan du QR code (ou par l'admin)
+  if (o.status !== "shipped" || o.releasedAt || !o.shippedAt || o.shippingMethod === "main_propre") return null;
+  return new Date(o.shippedAt.getTime() + cfg.autoReleaseDays * 86400000);
 }
 
 export async function openDispute(orderId: number) {
@@ -59,42 +60,32 @@ export async function openDispute(orderId: number) {
  * Libère l'argent bloqué au vendeur (virement Stripe Connect) et clôt la commande.
  * by : acheteur (confirmation), manuel (admin), auto (délai écoulé)
  */
-export async function releaseFunds(orderId: number, by: "acheteur" | "manuel" | "auto") {
+export async function releaseFunds(orderId: number, by: "acheteur" | "manuel" | "auto" | "remise") {
   const o = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
   if (!o) throw new Error("Commande introuvable");
   if (o.releasedAt) return o;
   if (!["paid", "shipped"].includes(o.status)) throw new Error("Cette commande n'est pas en séquestre.");
   if (by === "auto" && (await openDispute(o.id))) throw new Error("Litige en cours");
 
+  // L'argent est crédité sur le wallet du vendeur ; il le retire vers sa banque quand il veut
   const amount = payoutDue(o);
-  let transferId: string | null = o.transferId;
-  if (!o.demo && stripeEnabled() && amount > 0) {
-    const seller = await db.query.users.findFirst({ where: eq(users.id, o.sellerId) });
-    if (!seller?.stripeAccountId) throw new Error("Le vendeur n'a pas de compte de paiement.");
-    const t = await stripe().transfers.create({
-      amount,
-      currency: "eur",
-      destination: seller.stripeAccountId,
-      transfer_group: `order_${o.id}`,
-      ...(o.chargeId ? { source_transaction: o.chargeId } : {}),
-      metadata: { orderId: String(o.id), releasedBy: by },
-    });
-    transferId = t.id;
-  }
   const [done] = await db
     .update(orders)
-    .set({ status: "delivered", transferId, releasedAt: new Date(), releasedBy: by })
+    .set({ status: "delivered", releasedAt: new Date(), releasedBy: by })
     .where(and(eq(orders.id, o.id), isNull(orders.releasedAt)))
     .returning();
+  if (!done) return o;
+  await walletMove({ userId: o.sellerId, amountCents: amount, kind: "vente", orderId: o.id });
   await db
     .update(disputes)
     .set({ status: "resolved_release", resolvedAt: new Date() })
     .where(and(eq(disputes.orderId, o.id), eq(disputes.status, "open")));
-  const why = by === "acheteur" ? "L'acheteur a confirmé la réception" : by === "auto" ? "Délai de réclamation écoulé" : "Libéré par Hallyu Ready";
-  await notify(o.sellerId, "paiement", `${MONEY(amount)} versés sur ton compte`, why, "/commandes?vue=ventes");
-  if (by !== "acheteur")
+  const why =
+    by === "acheteur" ? "L'acheteur a confirmé la réception" : by === "auto" ? "Délai de réclamation écoulé" : by === "remise" ? "Remise en main propre validée par QR code" : "Libéré par Hallyu Ready";
+  await notify(o.sellerId, "paiement", `${MONEY(amount)} crédités sur ton wallet`, why, "/compte/wallet");
+  if (by !== "acheteur" && by !== "remise")
     await notify(o.buyerId, "achat", "Commande clôturée", `${why}. Le vendeur a été payé.`, `/commande/${o.id}`);
-  return done ?? o;
+  return done;
 }
 
 /** Libération automatique des commandes dont le délai est écoulé (cron quotidien) */
@@ -103,7 +94,7 @@ export async function autoReleaseDue() {
   const candidates = await db
     .select()
     .from(orders)
-    .where(and(eq(orders.status, "shipped"), isNull(orders.releasedAt), lte(orders.shippedAt, new Date(Date.now() - Math.min(cfg.autoReleaseDays, cfg.handoverDays) * 86400000))));
+    .where(and(eq(orders.status, "shipped"), isNull(orders.releasedAt), lte(orders.shippedAt, new Date(Date.now() - cfg.autoReleaseDays * 86400000))));
   const open = candidates.length
     ? await db.select({ orderId: disputes.orderId }).from(disputes).where(and(inArray(disputes.orderId, candidates.map((c) => c.id)), eq(disputes.status, "open")))
     : [];
@@ -151,8 +142,16 @@ export async function refundOrder(opts: {
   const amount = Math.min(Math.round(opts.amountCents), max);
   if (amount <= 0) throw new Error("Rien à rembourser.");
 
+  // Part payée avec le wallet : recréditée sur le wallet ; le reste sur la carte
+  const [w] = await db
+    .select({ v: sql<number>`coalesce(sum(${refunds.toWalletCents}), 0)`.mapWith(Number) })
+    .from(refunds)
+    .where(eq(refunds.orderId, o.id));
+  const toWallet = Math.min(amount, Math.max(0, o.walletCents - (w?.v ?? 0)));
+  const toCard = amount - toWallet;
+
   let stripeRefundId: string | null = null;
-  if (!o.demo && stripeEnabled()) {
+  if (toCard > 0 && !o.demo && stripeEnabled()) {
     if (!o.chargeId && !o.stripeSessionId) throw new Error("Paiement Stripe introuvable pour cette commande.");
     let charge = o.chargeId;
     if (!charge && o.stripeSessionId) {
@@ -160,16 +159,18 @@ export async function refundOrder(opts: {
       const pi = s.payment_intent as { latest_charge?: string } | null;
       charge = pi?.latest_charge ?? null;
     }
-    const r = await stripe().refunds.create({ charge: charge!, amount, metadata: { orderId: String(o.id), reason: opts.reason.slice(0, 200) } });
+    const r = await stripe().refunds.create({ charge: charge!, amount: toCard, metadata: { orderId: String(o.id), reason: opts.reason.slice(0, 200) } });
     stripeRefundId = r.id;
-    if (o.releasedAt && opts.recoverFromSeller && o.transferId) {
-      await stripe().transfers.createReversal(o.transferId, { amount: Math.min(amount, sellerPayoutCents(o)) });
-    }
+  }
+  if (toWallet > 0) await walletMove({ userId: o.buyerId, amountCents: toWallet, kind: "remboursement", orderId: o.id });
+  // Vendeur déjà crédité : on reprend la somme sur son wallet
+  if (o.releasedAt && opts.recoverFromSeller) {
+    await walletMove({ userId: o.sellerId, amountCents: -Math.min(amount, sellerPayoutCents(o)), kind: "ajustement", orderId: o.id, label: "Remboursement de l'acheteur" });
   }
 
   const total = o.refundedCents + amount;
   const full = total >= o.itemCents + o.feeCents + o.shippingCents;
-  await db.insert(refunds).values({ orderId: o.id, amountCents: amount, reason: opts.reason.slice(0, 500), stripeRefundId, adminId: opts.adminId });
+  await db.insert(refunds).values({ orderId: o.id, amountCents: amount, toWalletCents: toWallet, reason: opts.reason.slice(0, 500), stripeRefundId, adminId: opts.adminId });
   await db
     .update(orders)
     .set({ refundedCents: total, ...(full ? { status: "refunded", releasedAt: o.releasedAt ?? new Date(), releasedBy: o.releasedBy ?? "remboursement" } : {}) })

@@ -29,15 +29,22 @@ export default async function SignupPage({ searchParams }: { searchParams: SP })
           <input id="password" name="password" type="password" minLength={8} autoComplete="new-password" required className="field" />
         </div>
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" name="adulte" required className="mt-0.5 h-5 w-5 shrink-0 accent-[#FF7A1A]" />
+          <input type="checkbox" name="adulte" required className="mt-0.5 h-5 w-5 shrink-0 accent-ink" />
           <span>
             <strong>J&apos;ai 18 ans ou plus.</strong> L&apos;achat, la vente et l&apos;échange sont réservés aux majeurs.
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" name="cgu" required className="mt-0.5 h-5 w-5 shrink-0 accent-[#FF7A1A]" />
+          <input type="checkbox" name="cgv" required className="mt-0.5 h-5 w-5 shrink-0 accent-ink" />
           <span>
-            J&apos;accepte les <Link href="/cgu" className="underline">conditions d&apos;utilisation</Link>.
+            <strong>J&apos;accepte les <Link href="/cgv" target="_blank" className="underline">conditions générales de vente</Link></strong> et les{" "}
+            <Link href="/cgu" target="_blank" className="underline">conditions d&apos;utilisation</Link>. <span className="text-seal">Obligatoire</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="newsletter" className="mt-0.5 h-5 w-5 shrink-0 accent-ink" />
+          <span>
+            Je veux recevoir la newsletter : comebacks, nouveautés et bons plans. <span className="text-stone">Facultatif, modifiable à tout moment dans ton profil.</span>
           </span>
         </label>
         <button className="btn-ink w-full">Créer mon compte</button>

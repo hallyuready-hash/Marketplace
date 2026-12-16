@@ -8,6 +8,7 @@ const ITEMS: [string, string][] = [
   ["/compte/boutique", "Ma boutique"],
   ["/messages", "Messages"],
   ["/favoris", "Favoris"],
+  ["/compte/wallet", "Wallet"],
   ["/compte/annonces", "Mes annonces"],
   ["/compte/offres", "Offres"],
   ["/commandes?vue=ventes", "Mes ventes"],

@@ -162,6 +162,9 @@ CREATE TABLE "orders" (
 	"released_at" timestamp,
 	"released_by" text,
 	"refunded_cents" integer DEFAULT 0 NOT NULL,
+	"wallet_cents" integer DEFAULT 0 NOT NULL,
+	"handover_buyer_token" text,
+	"handover_seller_token" text,
 	"demo" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
@@ -172,6 +175,7 @@ CREATE TABLE "refunds" (
 	"amount_cents" integer NOT NULL,
 	"reason" text NOT NULL,
 	"stripe_refund_id" text,
+	"to_wallet_cents" integer DEFAULT 0 NOT NULL,
 	"admin_id" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
@@ -267,9 +271,25 @@ CREATE TABLE "users" (
 	"stripe_account_id" text,
 	"stripe_onboarded" boolean DEFAULT false NOT NULL,
 	"ship_zip" text,
+	"ship_address" jsonb,
+	"ship_relay" jsonb,
+	"newsletter" boolean DEFAULT false NOT NULL,
+	"newsletter_at" timestamp,
+	"cgv_accepted_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "users_email_unique" UNIQUE("email"),
 	CONSTRAINT "users_pseudo_unique" UNIQUE("pseudo")
+);
+
+CREATE TABLE "wallet_entries" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"amount_cents" integer NOT NULL,
+	"kind" text NOT NULL,
+	"order_id" integer,
+	"label" text,
+	"stripe_transfer_id" text,
+	"created_at" timestamp DEFAULT now() NOT NULL
 );
 
 CREATE TABLE "wishes" (
@@ -331,6 +351,8 @@ ALTER TABLE "trades" ADD CONSTRAINT "trades_proposer_id_users_id_fk" FOREIGN KEY
 ALTER TABLE "trades" ADD CONSTRAINT "trades_receiver_id_users_id_fk" FOREIGN KEY ("receiver_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
 ALTER TABLE "trades" ADD CONSTRAINT "trades_target_listing_id_listings_id_fk" FOREIGN KEY ("target_listing_id") REFERENCES "public"."listings"("id") ON DELETE no action ON UPDATE no action;
 ALTER TABLE "uploads" ADD CONSTRAINT "uploads_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;
+ALTER TABLE "wallet_entries" ADD CONSTRAINT "wallet_entries_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "wallet_entries" ADD CONSTRAINT "wallet_entries_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE set null ON UPDATE no action;
 ALTER TABLE "wishes" ADD CONSTRAINT "wishes_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "wishes" ADD CONSTRAINT "wishes_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE no action ON UPDATE no action;
 ALTER TABLE "wishes" ADD CONSTRAINT "wishes_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE no action ON UPDATE no action;
@@ -356,4 +378,6 @@ CREATE INDEX "requests_status_idx" ON "requests" USING btree ("status");
 CREATE INDEX "requests_match_idx" ON "requests" USING btree ("group_id","member_id","album_id");
 CREATE UNIQUE INDEX "reviews_order_author_idx" ON "reviews" USING btree ("order_id","author_id");
 CREATE UNIQUE INDEX "reviews_trade_author_idx" ON "reviews" USING btree ("trade_id","author_id");
+CREATE INDEX "wallet_user_idx" ON "wallet_entries" USING btree ("user_id","created_at");
+CREATE INDEX "wallet_order_idx" ON "wallet_entries" USING btree ("order_id");
 CREATE INDEX "wishes_match_idx" ON "wishes" USING btree ("group_id","member_id","album_id");

@@ -11,6 +11,7 @@ import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import Shield from "@/components/Shield";
 import Flash from "@/components/Flash";
 import DisputeThread from "@/components/DisputeThread";
+import HandoverQr from "@/components/HandoverQr";
 import { openDisputeAction } from "@/app/actions";
 import { DISPUTE_REASONS } from "@/lib/safety";
 import { autoReleaseAt, getEscrowConfig } from "@/lib/escrow";
@@ -52,7 +53,7 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
   const stepIdx = STATUS.indexOf(o.status);
   const steps = [
     ["Payée", "Ton argent est bloqué par Hallyu Ready Protect."],
-    [method === "main_propre" ? "Remise prévue" : "Expédiée", method === "main_propre" ? "Fixez le rendez-vous par message." : "Le vendeur dépose le colis et ajoute le suivi."],
+    [method === "main_propre" ? "Rendez-vous" : "Expédiée", method === "main_propre" ? "Fixez le rendez-vous, puis scannez vos QR codes." : "Le vendeur dépose le colis et ajoute le suivi."],
     ["Reçue", "Tu confirmes la réception : le vendeur est payé."],
   ];
 
@@ -124,7 +125,7 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
                 {o.shippingAddress.line2 ? `, ${o.shippingAddress.line2}` : ""}, {o.shippingAddress.zip} {o.shippingAddress.city}
               </p>
             )}
-            {method === "main_propre" && <p>À convenir avec {isBuyer ? "le vendeur" : "l'acheteur"} par message. Ne remets jamais l&apos;article sans que la commande soit payée.</p>}
+            {method === "main_propre" && <p>Rendez-vous à convenir par message. Le paiement est débloqué uniquement quand l&apos;un de vous scanne le QR code de l&apos;autre.</p>}
             {o.tracking && <p className="mt-2">Suivi : <strong>{o.tracking}</strong></p>}
           </section>
 
@@ -137,9 +138,15 @@ export default async function OrderPage({ params, searchParams }: { params: P; s
                   ? "Le paiement au vendeur est suspendu pendant l'examen du litige."
                   : releaseAt
                     ? `Sans réclamation, il sera versé au vendeur le ${releaseAt.toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" })}.`
-                    : "Il sera versé au vendeur après la confirmation de réception."}
+                    : method === "main_propre"
+                      ? "Il sera versé au vendeur au scan du QR code, au moment de la remise."
+                      : "Il sera versé au vendeur après la confirmation de réception."}
               </span>
             </p>
+          )}
+
+          {method === "main_propre" && inEscrow && dispute?.status !== "open" && (isBuyer ? o.handoverBuyerToken : o.handoverSellerToken) && (
+            <HandoverQr code={(isBuyer ? o.handoverBuyerToken : o.handoverSellerToken)!} role={isBuyer ? "acheteur" : "vendeur"} orderId={o.id} />
           )}
 
           {dispute && (

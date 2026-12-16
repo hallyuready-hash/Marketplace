@@ -117,12 +117,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
                 <button className="btn-ink px-3 py-1.5">Expédié</button>
               </form>
             )}
-            {ventes && o.status === "paid" && o.shippingMethod === "main_propre" && (
-              <form action={markShipped} className="mt-3">
-                <input type="hidden" name="orderId" value={o.id} />
-                <input type="hidden" name="tracking" value="Remis en main propre" />
-                <button className="btn-ink w-full px-3 py-2">J&apos;ai remis l&apos;article à l&apos;acheteur</button>
-              </form>
+            {o.status === "paid" && o.shippingMethod === "main_propre" && (
+              <Link href={`/commande/${o.id}`} className="btn-ink mt-3 w-full px-3 py-2">Ouvrir le QR code de remise</Link>
             )}
             {ventes && o.status === "shipped" && (
               <p className="mt-2 text-xs text-stone">Le paiement te sera versé dès que l&apos;acheteur confirme la réception.</p>

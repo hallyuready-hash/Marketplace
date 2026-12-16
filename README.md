@@ -20,6 +20,10 @@
 - **Tunnel d'achat complet** (/acheter) : livraison (point relais Mondial Relay, domicile, main propre), coordonnées, récapitulatif et paiement, puis page de suivi de commande
 - **Hallyu Ready Protect** : frais de protection acheteur réglables dans l'admin (taux, part fixe, minimum, maximum, offert sous un prix), par univers et par annonce (Auto / Toujours / Offert, aussi en lot)
 - **Livraison** : grille de tarifs réglable dans l'admin, ou tarifs en direct via l'API Packlink PRO (avec marge) et création automatique du brouillon d'envoi
+- **Wallet** : les ventes sont créditées sur le wallet, utilisable pour payer un achat (en tout ou en partie) ; retrait vers la banque uniquement avec Stripe Connect validé
+- **Remise en main propre par QR code** : chacun a un QR code et un code de secours ; le scan par l'autre partie débloque le paiement immédiatement
+- **Inscription** : acceptation obligatoire des CGV (horodatée), newsletter facultative (modifiable dans le profil, export CSV dans l'admin)
+- **Informations de livraison** enregistrées dans le profil (adresse et relais habituel), préremplies au paiement ; bloc livraison sur chaque annonce
 - **Séquestre** : l'argent reste bloqué jusqu'à la confirmation de l'acheteur, au délai réglable (libération automatique chaque matin) ou à la décision de l'admin
 - **Litiges** : l'acheteur signale un problème avec photos, échanges acheteur / vendeur / Hallyu Ready, décision de l'admin (remboursement total ou partiel, paiement du vendeur, clôture)
 - **Remboursements** via Stripe, totaux ou partiels, avec remise en ligne de l'annonce et reprise de la somme au vendeur si besoin

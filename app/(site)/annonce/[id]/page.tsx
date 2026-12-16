@@ -329,6 +329,32 @@ export default async function ListingPage({ params, searchParams }: { params: P;
                 <li>✓ Point relais Mondial Relay, domicile ou main propre</li>
               </ul>
             </div>
+            {l.mode !== "echange" && (
+              <div className="mt-4 border-t border-line pt-3 text-[13px]">
+                <p className="font-extrabold">Livraison</p>
+                <ul className="mt-1.5 space-y-1.5">
+                  {shipCfg.methods.relais && (
+                    <li className="flex justify-between gap-3">
+                      <span>Point relais {liveShip ? "" : shipCfg.relayCarrier}<span className="block text-[12px] text-stone">3 à 5 jours</span></span>
+                      <span className="font-semibold">{liveShip ? "selon distance" : `dès ${euros(shipCfg.grid.relais[l.parcel as ParcelSize])}`}</span>
+                    </li>
+                  )}
+                  {shipCfg.methods.domicile && (
+                    <li className="flex justify-between gap-3">
+                      <span>À domicile {liveShip ? "" : shipCfg.homeCarrier}<span className="block text-[12px] text-stone">2 à 3 jours</span></span>
+                      <span className="font-semibold">{liveShip ? "selon distance" : `dès ${euros(shipCfg.grid.domicile[l.parcel as ParcelSize])}`}</span>
+                    </li>
+                  )}
+                  {shipCfg.methods.main_propre && l.city && (
+                    <li className="flex justify-between gap-3">
+                      <span>Main propre à {cityBySlug(l.city)?.name ?? l.city}<span className="block text-[12px] text-stone">Paiement débloqué en scannant un QR code</span></span>
+                      <span className="font-semibold">Gratuit</span>
+                    </li>
+                  )}
+                </ul>
+                <p className="mt-2 text-[12px] text-stone">Colis {parcelOf(l.parcel).label.toLowerCase()} · envoyé sous 5 jours avec numéro de suivi.</p>
+              </div>
+            )}
           </div>
 
           <dl className="mt-5 grid grid-cols-2 gap-2 text-sm">

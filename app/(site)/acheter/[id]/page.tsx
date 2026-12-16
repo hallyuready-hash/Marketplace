@@ -12,6 +12,7 @@ import { expired, finalCents } from "@/lib/offers";
 import { cityBySlug } from "@/lib/constants";
 import { stripeEnabled } from "@/lib/stripe";
 import Checkout from "@/components/Checkout";
+import { walletBalance } from "@/lib/wallet";
 import Shield from "@/components/Shield";
 
 export const dynamic = "force-dynamic";
@@ -40,12 +41,14 @@ export default async function BuyPage({ params, searchParams }: { params: P; sea
     }
   }
 
-  const [protectCfg, shipCfg, [last]] = await Promise.all([
+  const [protectCfg, shipCfg, [last], wallet] = await Promise.all([
     getProtectConfig(),
     getShippingConfig(),
     db.select({ a: orders.shippingAddress }).from(orders).where(eq(orders.buyerId, user.id)).orderBy(desc(orders.createdAt)).limit(1),
+    walletBalance(user.id),
   ]);
-  const prev = last?.a;
+  // Informations de livraison du profil en priorité, sinon la dernière commande
+  const prev = user.shipAddress ?? last?.a;
   const parcel = parcelOf(l.parcel);
 
   return (
@@ -86,6 +89,8 @@ export default async function BuyPage({ params, searchParams }: { params: P; sea
         mrBrand={process.env.NEXT_PUBLIC_MONDIAL_RELAY_BRAND || "BDTEST  "}
         demo={!stripeEnabled()}
         error={sp.erreur}
+        walletCents={wallet}
+        savedRelay={user.shipRelay}
       />
     </div>
   );

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { listings, orders } from "@/lib/schema";
 import { stripe } from "@/lib/stripe";
 import { onOrderPaid } from "@/lib/orders";
+import { cancelPendingOrder } from "@/lib/wallet";
 
 export const runtime = "nodejs";
 
@@ -38,10 +39,7 @@ export async function POST(req: Request) {
     const session = event.data.object as Stripe.Checkout.Session;
     const orderId = Number(session.metadata?.orderId);
     const o = orderId ? await db.query.orders.findFirst({ where: eq(orders.id, orderId) }) : null;
-    if (o && o.status === "pending") {
-      await db.update(orders).set({ status: "cancelled" }).where(eq(orders.id, o.id));
-      await db.update(listings).set({ status: "active" }).where(eq(listings.id, o.listingId));
-    }
+    if (o && o.status === "pending") await cancelPendingOrder(o.id);
   }
 
   return NextResponse.json({ received: true });

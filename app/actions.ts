@@ -1,7 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { storeImage } from "@/lib/media";
@@ -44,6 +44,7 @@ import { getProtectConfig, getShippingConfig, quoteOne, writeJson } from "@/lib/
 import { protectCents, type ProtectConfig } from "@/lib/protect-core";
 import { PARCELS, defaultParcel, type ParcelSize, type ShipMethod, type ShippingConfig } from "@/lib/shipping-core";
 import { onOrderPaid } from "@/lib/orders";
+import { walletBalance, walletMove, withdraw } from "@/lib/wallet";
 import {
   DEFAULT_MODERATION,
   needsModeration,
@@ -76,7 +77,7 @@ export async function signup(fd: FormData) {
   if (password.length < 8) back("/inscription", "Mot de passe : 8 caractères minimum.");
   if (fd.get("adulte") !== "on")
     back("/inscription", "Il faut avoir 18 ans ou plus pour acheter, vendre ou échanger.");
-  if (fd.get("cgu") !== "on") back("/inscription", "Merci d'accepter les conditions d'utilisation.");
+  if (fd.get("cgv") !== "on") back("/inscription", "Tu dois accepter les conditions générales de vente et d'utilisation pour t'inscrire.");
 
   const taken = await db
     .select({ id: users.id, email: users.email })
@@ -90,7 +91,15 @@ export async function signup(fd: FormData) {
   const passwordHash = await bcrypt.hash(password, 10);
   const [u] = await db
     .insert(users)
-    .values({ email, pseudo, passwordHash, isAdult: true })
+    .values({
+      email,
+      pseudo,
+      passwordHash,
+      isAdult: true,
+      cgvAcceptedAt: new Date(),
+      newsletter: fd.get("newsletter") === "on",
+      newsletterAt: fd.get("newsletter") === "on" ? new Date() : null,
+    })
     .returning({ id: users.id });
   await createSession(u.id);
   redirect(suite.startsWith("/") ? suite : "/");
@@ -344,6 +353,8 @@ export async function buy(fd: FormData) {
   redirect(`/acheter/${id}${offre ? `?offre=${offre}` : ""}`);
 }
 
+const MONEY = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
+
 /** Tunnel d'achat : crée la commande avec livraison et Hallyu Ready Protect, puis paiement */
 export async function checkout(fd: FormData) {
   const id = n(fd, "listingId") ?? 0;
@@ -408,6 +419,11 @@ export async function checkout(fd: FormData) {
 
   // Hallyu Ready Protect
   const protect = protectCents(await getProtectConfig(), l!, itemCents);
+  const totalCents = itemCents + protect + quote!.cents;
+  // Wallet : utilisé en premier si l'acheteur le demande, le reste par carte
+  const walletUse = s(fd, "useWallet") === "1" ? Math.min(await walletBalance(u.id), totalCents) : 0;
+  const cardCents = totalCents - walletUse;
+  if (cardCents > 0 && cardCents < 50) back(path, "Le reste à payer par carte doit être d'au moins 0,50 €. Décoche le wallet ou complète-le.");
 
   // Réservation immédiate pour éviter un double achat
   const reserved = await db
@@ -434,12 +450,20 @@ export async function checkout(fd: FormData) {
       shippingCostCents: quote!.costCents ?? null,
       shippingAddress: address,
       relayPoint: relay,
+      walletCents: walletUse,
       status: "pending",
-      demo: !live,
+      demo: !live && cardCents > 0,
     })
     .returning();
+  if (walletUse > 0) await walletMove({ userId: u.id, amountCents: -walletUse, kind: "achat", orderId: o.id });
+  if (s(fd, "saveInfo") === "1")
+    await db
+      .update(users)
+      .set({ shipAddress: method === "domicile" || !u.shipAddress ? address : { ...u.shipAddress, firstName, lastName, phone }, ...(relay ? { shipRelay: relay } : {}) })
+      .where(eq(users.id, u.id));
 
-  if (!live) {
+  // Payé entièrement avec le wallet, ou mode démo
+  if (cardCents === 0 || !live) {
     await onOrderPaid(o.id, null);
     redirect(`/commande/${o.id}?ok=paye`);
   }
@@ -450,13 +474,15 @@ export async function checkout(fd: FormData) {
     mode: "payment",
     customer_email: u.email,
     locale: "fr",
-    line_items: [
+    line_items: walletUse > 0
+      ? [{ quantity: 1, price_data: { currency: "eur", unit_amount: cardCents, product_data: { name: l!.title, description: `Total ${MONEY(totalCents)} dont ${MONEY(walletUse)} payés avec ton wallet · Hallyu Ready Protect et livraison inclus` } } }]
+      : [
       { quantity: 1, price_data: { currency: "eur", unit_amount: itemCents, product_data: { name: l!.title } } },
       ...(protect > 0
         ? [{ quantity: 1, price_data: { currency: "eur", unit_amount: protect, product_data: { name: "Hallyu Ready Protect", description: "Paiement bloqué jusqu'à la réception, remboursement si l'article n'arrive pas ou ne correspond pas." } } }]
         : []),
       ...(quote!.cents > 0 ? [{ quantity: 1, price_data: { currency: "eur", unit_amount: quote!.cents, product_data: { name: shipLabel } } }] : []),
-    ],
+      ],
     payment_intent_data: { transfer_group: `order_${o.id}`, metadata: { orderId: String(o.id) } },
     metadata: { orderId: String(o.id) },
     expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
@@ -474,7 +500,7 @@ export async function markShipped(fd: FormData) {
   const [o] = await db
     .update(orders)
     .set({ status: "shipped", tracking, shippedAt: new Date() })
-    .where(and(eq(orders.id, id!), eq(orders.sellerId, u.id), eq(orders.status, "paid")))
+    .where(and(eq(orders.id, id!), eq(orders.sellerId, u.id), eq(orders.status, "paid"), rawSql`coalesce(${orders.shippingMethod}, '') <> 'main_propre'`))
     .returning();
   if (o) await notify(o.buyerId, "envoi", "Ton colis est en route", `Suivi : ${tracking}`, "/commandes");
   revalidatePath("/commandes");
@@ -1487,4 +1513,94 @@ export async function adminModerateListing(fd: FormData) {
   revalidatePath("/admin/moderation");
   revalidatePath("/");
   redirect(`/admin/moderation?ok=${decision === "approve" ? "publiee" : "refusee"}`);
+}
+
+/* ───────────── Remise en main propre (QR code) ───────────── */
+
+/** Saisie manuelle du code de l'autre partie */
+export async function enterHandoverCode(fd: FormData) {
+  const code = s(fd, "code").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const retour = s(fd, "retour") || "/commandes";
+  if (code.length !== 8) back(retour, "Le code fait 8 caractères.");
+  redirect(`/remise/${code}`);
+}
+
+/**
+ * Confirme la remise : le code scanné appartient à l'autre partie.
+ * Code de l'acheteur scanné par le vendeur, ou code du vendeur scanné par l'acheteur.
+ */
+export async function confirmHandover(fd: FormData) {
+  const code = s(fd, "code").toUpperCase();
+  const u = await requireUser(`/remise/${code}`);
+  const o = await db.query.orders.findFirst({
+    where: or(eq(orders.handoverBuyerToken, code), eq(orders.handoverSellerToken, code)),
+  });
+  if (!o || o.shippingMethod !== "main_propre") back(`/remise/${code}`, "Code inconnu.");
+  const scannerOk = (o!.handoverBuyerToken === code && o!.sellerId === u.id) || (o!.handoverSellerToken === code && o!.buyerId === u.id);
+  if (!scannerOk) back(`/remise/${code}`, "Ce code doit être scanné par l'autre personne de la transaction.");
+  if (o!.releasedAt) redirect(`/commande/${o!.id}?ok=remise`);
+  if (await openDispute(o!.id)) back(`/commande/${o!.id}`, "Un litige est en cours sur cette commande : la remise sera traitée par notre équipe.");
+  await db
+    .update(orders)
+    .set({ tracking: "Remis en main propre", shippedAt: new Date() })
+    .where(eq(orders.id, o!.id));
+  try {
+    await releaseFunds(o!.id, "remise");
+  } catch (e) {
+    back(`/commande/${o!.id}`, (e as Error).message);
+  }
+  await addListingToCollection(o!.buyerId, o!.listingId, "achat");
+  const other = u.id === o!.buyerId ? o!.sellerId : o!.buyerId;
+  await notify(other, "remise", "Remise validée", "La remise en main propre est confirmée.", `/commande/${o!.id}`);
+  redirect(`/commande/${o!.id}?ok=remise`);
+}
+
+
+/* ───────────── Wallet ───────────── */
+
+export async function withdrawWallet(fd: FormData) {
+  const u = await requireUser("/compte/wallet");
+  const amount = parseEuros(s(fd, "amount"));
+  if (!amount) back("/compte/wallet", "Indique le montant à retirer.");
+  try {
+    await withdraw(u.id, amount!);
+  } catch (e) {
+    back("/compte/wallet", (e as Error).message);
+  }
+  revalidatePath("/compte/wallet");
+  redirect("/compte/wallet?ok=retrait");
+}
+
+
+/* ───────────── Profil : livraison et newsletter ───────────── */
+
+export async function updateDeliveryInfo(fd: FormData) {
+  const u = await requireUser("/compte/profil");
+  const zip = s(fd, "zip");
+  if (zip && !/^\d{5}$/.test(zip)) back("/compte/profil", "Code postal à 5 chiffres.");
+  const address: ShipAddress = {
+    firstName: s(fd, "firstName").slice(0, 60),
+    lastName: s(fd, "lastName").slice(0, 60),
+    phone: s(fd, "phone").replace(/[^\d+ ]/g, "").slice(0, 20),
+    line1: s(fd, "line1").slice(0, 120),
+    line2: s(fd, "line2").slice(0, 120) || undefined,
+    zip,
+    city: s(fd, "city").slice(0, 80),
+  };
+  const relayId = s(fd, "relayId").slice(0, 40);
+  const relay: RelayPoint | null = relayId
+    ? { id: relayId, name: s(fd, "relayName").slice(0, 120), address: s(fd, "relayAddress").slice(0, 160), zip: s(fd, "relayZip").slice(0, 10), city: s(fd, "relayCity").slice(0, 80), carrier: "Mondial Relay" }
+    : null;
+  await db
+    .update(users)
+    .set({ shipAddress: address.firstName || address.line1 ? address : null, shipRelay: relay, ...(/^\d{5}$/.test(zip) && !u.shipZip ? { shipZip: zip } : {}) })
+    .where(eq(users.id, u.id));
+  redirect("/compte/profil?ok=livraison");
+}
+
+export async function updateNewsletter(fd: FormData) {
+  const u = await requireUser("/compte/profil");
+  const on = s(fd, "newsletter") === "1";
+  await db.update(users).set({ newsletter: on, newsletterAt: on ? new Date() : null }).where(eq(users.id, u.id));
+  redirect(`/compte/profil?ok=${on ? "newsletter_on" : "newsletter_off"}`);
 }

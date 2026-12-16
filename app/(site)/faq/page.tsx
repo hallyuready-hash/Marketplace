@@ -11,15 +11,15 @@ const SECTIONS: { title: string; items: [string, string][] }[] = [
   {
     title: "Acheter",
     items: [
-      ["Comment mon paiement est-il protégé ?", "Tu paies en ligne par carte. L'argent est conservé par notre prestataire de paiement (Stripe) et n'est versé au vendeur qu'une fois que tu as confirmé avoir reçu l'article conforme."],
+      ["Comment mon paiement est-il protégé ?", "Tu paies par carte ou avec ton wallet. L'argent reste bloqué (Hallyu Ready Protect) et n'est versé au vendeur qu'une fois que tu as confirmé avoir reçu l'article conforme. En main propre, c'est le scan du QR code au rendez-vous qui débloque le paiement."],
       ["Combien coûte un achat ?", "Le prix de l'annonce, plus Hallyu Ready Protect (la protection acheteur, offerte sur certaines annonces) et la livraison : point relais Mondial Relay, domicile ou main propre gratuite. Le total exact s'affiche avant le paiement."],
-      ["Que faire si l'article ne correspond pas ?", "Ne confirme pas la réception et contacte le support depuis ta commande. Tant que tu n'as pas confirmé, le vendeur n'est pas payé."],
+      ["Que faire si l'article ne correspond pas ?", "Ne confirme pas la réception et ouvre un litige depuis ta commande, avec des photos. Tant que le litige est en cours, le vendeur n'est pas payé."],
     ],
   },
   {
     title: "Vendre",
     items: [
-      ["Combien coûte la vente ?", "Rien : 0 % de commission. Tu reçois le prix de ton annonce plus les frais d'envoi payés par l'acheteur."],
+      ["Combien coûte la vente ?", "Rien : 0 % de commission. Le prix de ton annonce est crédité sur ton wallet à la réception. Tu peux l'utiliser pour tes achats ou le retirer sur ton compte bancaire une fois tes paiements Stripe Connect activés."],
       ["Quand suis-je payé ?", "Dès que l'acheteur confirme la réception. Le virement part vers ton compte bancaire via Stripe."],
       ["Pourquoi vérifier mon identité ?", "C'est une obligation légale pour recevoir des paiements, et ce qui rassure les acheteurs. Elle est faite par Stripe, nous ne stockons pas tes pièces d'identité."],
     ],

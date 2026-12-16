@@ -30,6 +30,13 @@ export const users = pgTable("users", {
   stripeOnboarded: boolean("stripe_onboarded").notNull().default(false),
   // Code postal d'expédition (devis de livraison)
   shipZip: text("ship_zip"),
+  // Informations de livraison enregistrées (préremplies au paiement)
+  shipAddress: jsonb("ship_address").$type<ShipAddress | null>(),
+  shipRelay: jsonb("ship_relay").$type<RelayPoint | null>(),
+  // Consentements
+  newsletter: boolean("newsletter").notNull().default(false),
+  newsletterAt: timestamp("newsletter_at"),
+  cgvAcceptedAt: timestamp("cgv_accepted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -198,6 +205,11 @@ export const orders = pgTable("orders", {
   // manuel | auto | acheteur
   releasedBy: text("released_by"),
   refundedCents: integer("refunded_cents").notNull().default(0),
+  // Part payée avec le wallet
+  walletCents: integer("wallet_cents").notNull().default(0),
+  // Remise en main propre : chaque partie a un code, scanné par l'autre
+  handoverBuyerToken: text("handover_buyer_token"),
+  handoverSellerToken: text("handover_seller_token"),
   demo: boolean("demo").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -489,8 +501,32 @@ export const refunds = pgTable(
     amountCents: integer("amount_cents").notNull(),
     reason: text("reason").notNull(),
     stripeRefundId: text("stripe_refund_id"),
+    // Part recréditée sur le wallet de l'acheteur
+    toWalletCents: integer("to_wallet_cents").notNull().default(0),
     adminId: integer("admin_id").references(() => users.id),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("refunds_order_idx").on(t.orderId)]
+);
+
+
+/**
+ * Wallet : mouvements du solde d'un membre (somme = solde).
+ * vente (+) · achat (−) · retrait (−) · remboursement (+) · annulation (+) · ajustement (±)
+ */
+export const walletEntries = pgTable(
+  "wallet_entries",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amountCents: integer("amount_cents").notNull(),
+    kind: text("kind").notNull(),
+    orderId: integer("order_id").references(() => orders.id, { onDelete: "set null" }),
+    label: text("label"),
+    stripeTransferId: text("stripe_transfer_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("wallet_user_idx").on(t.userId, t.createdAt), index("wallet_order_idx").on(t.orderId)]
 );

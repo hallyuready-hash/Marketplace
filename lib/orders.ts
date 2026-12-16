@@ -6,6 +6,13 @@ import { notify } from "./notify";
 import { getShippingConfig, packlinkDraft, packlinkReady } from "./commerce";
 import type { ParcelSize } from "./shipping-core";
 
+/** Code de remise en main propre : 8 caractères faciles à lire (sans 0/O ni 1/I) */
+export function handoverCode() {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => A[b % A.length]).join("");
+}
+
 const MONEY = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
 
 /**
@@ -15,13 +22,15 @@ const MONEY = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
 export async function onOrderPaid(orderId: number, chargeId: string | null) {
   const o = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
   if (!o || o.status !== "pending") return;
-  await db.update(orders).set({ status: "paid", chargeId, paidAt: new Date() }).where(eq(orders.id, o.id));
+  const handover =
+    o.shippingMethod === "main_propre" ? { handoverBuyerToken: handoverCode(), handoverSellerToken: handoverCode() } : {};
+  await db.update(orders).set({ status: "paid", chargeId, paidAt: new Date(), ...handover }).where(eq(orders.id, o.id));
   const l = await db.query.listings.findFirst({ where: eq(listings.id, o.listingId) });
   await db.update(listings).set({ status: "sold" }).where(eq(listings.id, o.listingId));
 
   const how =
     o.shippingMethod === "main_propre"
-      ? "Remise en main propre : contacte l'acheteur pour fixer le rendez-vous."
+      ? "Remise en main propre : fixe le rendez-vous, puis scannez vos QR codes pour être payé tout de suite."
       : o.shippingPayee === "platform"
         ? "Ton bordereau d'envoi est préparé, retrouve-le dans tes ventes."
         : `À expédier en ${o.shippingMethod === "relais" ? `point relais ${o.shippingCarrier ?? ""}` : "livraison à domicile"}, puis ajoute le numéro de suivi.`;

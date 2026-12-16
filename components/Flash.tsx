@@ -27,6 +27,11 @@ const OK: Record<string, string> = {
   rembourse: "Remboursement effectué.",
   publiee: "Annonce approuvée et publiée.",
   refusee: "Annonce refusée, le vendeur a été prévenu.",
+  remise: "Remise confirmée ! Le vendeur est payé sur son wallet.",
+  retrait: "Retrait lancé : l'argent arrive sur ton compte bancaire sous 2 à 5 jours ouvrés.",
+  livraison: "Informations de livraison enregistrées.",
+  newsletter_on: "C'est noté, tu recevras la newsletter Hallyu Ready.",
+  newsletter_off: "Tu ne recevras plus la newsletter.",
   "1": "C'est fait.",
 };
 

@@ -19,6 +19,8 @@ type Props = {
   mrBrand: string;
   demo: boolean;
   error?: string;
+  walletCents: number;
+  savedRelay?: RelayPoint | null;
 };
 
 const fmt = (c: number) => (c / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -35,11 +37,14 @@ export default function Checkout(p: Props) {
   const [f, setF] = useState(p.prefill);
   const [cgv, setCgv] = useState(false);
   const [protectOpen, setProtectOpen] = useState(false);
+  const [useWallet, setUseWallet] = useState(p.walletCents > 0);
 
   const zipOk = /^\d{5}$/.test(zip);
   const quote = quotes?.find((q) => q.method === method) ?? null;
   const shipCents = quote?.cents ?? 0;
   const total = p.itemCents + p.protectCents + shipCents;
+  const walletUse = useWallet ? Math.min(p.walletCents, total) : 0;
+  const toPay = total - walletUse;
 
   async function loadQuotes(z = zip) {
     if (!/^\d{5}$/.test(z)) return;
@@ -74,6 +79,7 @@ export default function Checkout(p: Props) {
       {p.offerId && <input type="hidden" name="offerId" value={p.offerId} />}
       <input type="hidden" name="method" value={method ?? ""} />
       <input type="hidden" name="cp" value={zip} />
+      <input type="hidden" name="useWallet" value={useWallet ? "1" : ""} />
       {relay && (
         <>
           <input type="hidden" name="relayId" value={relay.id} />
@@ -170,6 +176,7 @@ export default function Checkout(p: Props) {
               mrBrand={p.mrBrand}
               value={relay}
               onChange={setRelay}
+              saved={p.savedRelay}
             />
           )}
 
@@ -216,6 +223,10 @@ export default function Checkout(p: Props) {
               </>
             )}
           </div>
+          <label className="mt-4 flex items-center gap-2 text-[14px]">
+            <input type="checkbox" name="saveInfo" value="1" defaultChecked className="h-4 w-4 accent-ink" />
+            Enregistrer ces informations de livraison pour mes prochains achats
+          </label>
           {method === "relais" && relay && (
             <p className="mt-4 rounded-[10px] bg-muted px-4 py-3 text-[14px]">
               <span className="font-bold">Livraison au relais :</span> {relay.name}, {relay.address}, {relay.zip} {relay.city}
@@ -256,6 +267,17 @@ export default function Checkout(p: Props) {
             </div>
           </div>
 
+          {p.walletCents > 0 && (
+            <label className={`mt-4 flex cursor-pointer items-center gap-3 rounded-[12px] border p-4 ${useWallet ? "border-ink ring-1 ring-ink" : "border-line"}`}>
+              <input type="checkbox" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} className="h-5 w-5 accent-ink" />
+              <span className="flex-1 text-[14px]">
+                <span className="block font-bold">Utiliser mon wallet</span>
+                <span className="text-stone">Solde disponible : {fmt(p.walletCents)}</span>
+              </span>
+              {useWallet && <span className="font-extrabold">−{fmt(walletUse)}</span>}
+            </label>
+          )}
+
           <label className="mt-4 flex items-start gap-2.5 text-[14px]">
             <input type="checkbox" name="cgv" value="1" checked={cgv} onChange={(e) => setCgv(e.target.checked)} className="mt-1 h-4 w-4 accent-ink" />
             <span>
@@ -266,11 +288,15 @@ export default function Checkout(p: Props) {
           <div className="mt-6 flex gap-2">
             <button key="back3" type="button" onClick={() => setStep(1)} className="btn-ghost">Retour</button>
             <button key="pay" type="submit" disabled={!cgv || !step1Ok || !step2Ok} className="btn flex-1 bg-seal hover:bg-seal/90">
-              Payer {fmt(total)}
+              {toPay === 0 ? `Payer avec mon wallet (${fmt(total)})` : `Payer ${fmt(toPay)}`}
             </button>
           </div>
           <p className="mt-2 text-[12px] text-stone">
-            {p.demo ? "Mode démo : aucun paiement réel n'est effectué." : "Paiement sécurisé par Stripe : carte bancaire, Apple Pay, Google Pay."}
+            {toPay === 0
+              ? "Payé entièrement avec ton wallet, sans passer par la carte."
+              : p.demo
+                ? "Mode démo : aucun paiement réel n'est effectué."
+                : "Paiement sécurisé par Stripe : carte bancaire, Apple Pay, Google Pay."}
           </p>
         </section>
       </div>
@@ -323,6 +349,18 @@ export default function Checkout(p: Props) {
               <dt>Total</dt>
               <dd>{fmt(total)}</dd>
             </div>
+            {walletUse > 0 && (
+              <>
+                <div className="flex justify-between text-jade">
+                  <dt>Payé avec le wallet</dt>
+                  <dd>−{fmt(walletUse)}</dd>
+                </div>
+                <div className="flex justify-between font-extrabold">
+                  <dt>Reste à payer</dt>
+                  <dd>{fmt(toPay)}</dd>
+                </div>
+              </>
+            )}
           </dl>
         </div>
         <p className="mt-3 flex items-center gap-1.5 text-[12px] text-stone">
@@ -399,7 +437,9 @@ function RelayPicker({
   mrBrand,
   value,
   onChange,
+  saved,
 }: {
+  saved?: RelayPoint | null;
   zip: string;
   serviceId?: string;
   packlinkOn: boolean;
@@ -471,6 +511,16 @@ function RelayPicker({
   return (
     <div className="mt-5 rounded-[12px] border border-line p-4">
       <p className="mb-3 text-[13px] font-semibold">Choisis ton point relais</p>
+      {saved?.id && (
+        <button
+          type="button"
+          onClick={() => onChange(saved)}
+          className={`mb-3 w-full rounded-[10px] border px-3 py-2.5 text-left text-[14px] ${value?.id === saved.id ? "border-ink ring-1 ring-ink" : "border-line"}`}
+        >
+          <span className="block font-bold">★ Mon relais habituel : {saved.name}</span>
+          <span className="text-stone">{saved.address}, {saved.zip} {saved.city}</span>
+        </button>
+      )}
 
       {mode === "list" &&
         (points === null ? (
