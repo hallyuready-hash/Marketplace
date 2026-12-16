@@ -5,7 +5,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { disputeMessages, disputes, listings, orders, refunds, users } from "@/lib/schema";
 import { euros } from "@/lib/format";
-import { adminRefund, adminReleaseFunds } from "@/app/actions";
+import { adminGenerateLabel, adminRefund, adminReleaseFunds, adminSetLabel } from "@/app/actions";
 import { autoReleaseAt, getEscrowConfig, payoutDue, refundable } from "@/lib/escrow";
 import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import { AdminTitle, Card, Status } from "@/components/AdminUI";
@@ -69,6 +69,7 @@ export default async function AdminOrder({ params, searchParams }: { params: P; 
               <Row k="Hallyu Ready Protect" v={o.feeCents ? euros(o.feeCents) : "Offert"} />
               <Row k="Livraison payée" v={euros(o.shippingCents)} />
               <Row k="Coût réel livraison" v={o.shippingCostCents != null ? euros(o.shippingCostCents) : o.shippingPayee === "seller" ? "Payée par le vendeur" : "—"} />
+              <Row k="Gardé par Hallyu Ready" v={euros(o.feeCents + (o.shippingPayee === "platform" ? o.shippingCents : 0))} />
               <Row k="Total acheteur" v={euros(o.itemCents + o.feeCents + o.shippingCents)} strong />
               <Row k="Déjà remboursé" v={euros(o.refundedCents)} />
               <Row k="Dû au vendeur" v={euros(payoutDue(o))} strong />
@@ -120,6 +121,36 @@ export default async function AdminOrder({ params, searchParams }: { params: P; 
               <p className="mt-1 text-[14px] text-stone">{o.releasedAt ? `Versé le ${d(o.releasedAt)}.` : "Rien de bloqué."}</p>
             )}
           </Card>
+
+          {o.shippingMethod && o.shippingMethod !== "main_propre" && ["paid", "shipped", "delivered"].includes(o.status) && (
+            <Card>
+              <p className="font-bold">Étiquette d&apos;envoi</p>
+              <p className="mt-1 text-[14px]">
+                {o.labelStatus === "ready" ? "Prête" : o.labelStatus === "error" ? "Erreur" : o.labelStatus === "pending" ? "En attente" : "Non éditée"}
+                {o.labelProvider ? ` · ${o.labelProvider === "mondialrelay" ? "Mondial Relay" : o.labelProvider === "packlink" ? "Packlink" : "manuelle"}` : ""}
+                {o.shipmentNumber ? ` · n° ${o.shipmentNumber}` : ""}
+              </p>
+              {o.labelError && <p className="mt-1 text-[13px] text-alert">{o.labelError}</p>}
+              {o.labelUrl && (
+                <a href={`/api/commande/etiquette?id=${o.id}`} target="_blank" rel="noreferrer" className="btn mt-3 w-full">Ouvrir l&apos;étiquette</a>
+              )}
+              {o.labelStatus !== "ready" && ["paid", "shipped"].includes(o.status) && (
+                <>
+                  <form action={adminGenerateLabel} className="mt-3">
+                    <input type="hidden" name="orderId" value={o.id} />
+                    <button className="btn w-full">Éditer l&apos;étiquette</button>
+                  </form>
+                  <form action={adminSetLabel} className="mt-3 space-y-2 border-t border-line pt-3">
+                    <p className="text-[13px] font-semibold">Ou colle le lien d&apos;une étiquette achetée à la main</p>
+                    <input type="hidden" name="orderId" value={o.id} />
+                    <input name="labelUrl" required placeholder="https://… (PDF)" className="field" />
+                    <input name="shipmentNumber" placeholder="N° d'expédition (facultatif)" className="field" />
+                    <button className="btn-ghost w-full">Enregistrer l&apos;étiquette</button>
+                  </form>
+                </>
+              )}
+            </Card>
+          )}
 
           {maxRefund > 0 && ["paid", "shipped", "delivered"].includes(o.status) && (
             <Card>

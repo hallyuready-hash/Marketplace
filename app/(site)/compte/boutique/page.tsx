@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireUser } from "@/lib/auth";
-import { updateShipZip, updateShop } from "@/app/actions";
+import { updateShop } from "@/app/actions";
+import SenderAddressForm from "@/components/SenderAddressForm";
 import ShopForm from "@/components/ShopForm";
 import Flash from "@/components/Flash";
 
@@ -34,15 +35,13 @@ export default async function MyShopPage({ searchParams }: { searchParams: SP })
           banner: user.banner,
         }}
       />
-      <form action={updateShipZip} className="mt-8 rounded-[12px] border border-line p-5">
-        <input type="hidden" name="retour" value="/compte/boutique" />
-        <p className="font-bold">Expédition</p>
-        <p className="text-[13px] text-stone">Ton code postal sert uniquement à calculer les frais de port exacts pour tes acheteurs. Il n&apos;est jamais affiché.</p>
-        <div className="mt-3 flex max-w-sm gap-2">
-          <input name="shipZip" defaultValue={user.shipZip ?? ""} inputMode="numeric" maxLength={5} placeholder="59000" aria-label="Code postal d'expédition" className="field" />
-          <button className="btn shrink-0">Enregistrer</button>
-        </div>
-      </form>
+      <section id="expedition" className="mt-8 rounded-[12px] border border-line p-5">
+        <p className="font-bold">Adresse d&apos;expédition</p>
+        <p className="mb-4 text-[13px] text-stone">
+          Imprimée comme expéditeur sur tes étiquettes Mondial Relay prépayées, et utilisée pour calculer les frais de port. Jamais affichée sur le site.
+        </p>
+        <SenderAddressForm value={user.senderAddress} retour="/compte/boutique" />
+      </section>
     </div>
   );
 }

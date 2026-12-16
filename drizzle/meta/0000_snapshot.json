@@ -1,5 +1,5 @@
 {
-  "id": "7064efa0-392f-483c-8ea1-0f22577ef780",
+  "id": "34d94ee9-70e7-41f2-a7e9-7734e91b28b8",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1578,6 +1578,36 @@
           "primaryKey": false,
           "notNull": false
         },
+        "label_status": {
+          "name": "label_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label_provider": {
+          "name": "label_provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label_url": {
+          "name": "label_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label_error": {
+          "name": "label_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "shipment_number": {
+          "name": "shipment_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "shipping_cost_cents": {
           "name": "shipping_cost_cents",
           "type": "integer",
@@ -2671,6 +2701,12 @@
         },
         "ship_relay": {
           "name": "ship_relay",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sender_address": {
+          "name": "sender_address",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

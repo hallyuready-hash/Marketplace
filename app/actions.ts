@@ -45,6 +45,7 @@ import { protectCents, type ProtectConfig } from "@/lib/protect-core";
 import { PARCELS, defaultParcel, type ParcelSize, type ShipMethod, type ShippingConfig } from "@/lib/shipping-core";
 import { onOrderPaid } from "@/lib/orders";
 import { walletBalance, walletMove, withdraw } from "@/lib/wallet";
+import { generateLabel, retrySellerLabels, senderComplete } from "@/lib/labels";
 import {
   DEFAULT_MODERATION,
   needsModeration,
@@ -1334,15 +1335,19 @@ export async function adminSaveShipping(fd: FormData) {
   await requireAdmin();
   const cur = await getShippingConfig();
   const grid = { relais: { ...cur.grid.relais }, domicile: { ...cur.grid.domicile } };
+  const cost = { relais: { ...cur.cost.relais }, domicile: { ...cur.cost.domicile } };
   for (const m of ["relais", "domicile"] as const)
     for (const p of PARCELS) {
       const c = cents(s(fd, `grid.${m}.${p.v}`));
       if (c != null) grid[m][p.v] = c;
+      const k = cents(s(fd, `cost.${m}.${p.v}`));
+      if (k != null) cost[m][p.v] = k;
     }
   const cfg: ShippingConfig = {
     provider: s(fd, "provider") === "packlink" ? "packlink" : "grille",
     methods: { relais: s(fd, "m.relais") === "1", domicile: s(fd, "m.domicile") === "1", main_propre: s(fd, "m.main_propre") === "1" },
     grid,
+    cost,
     relayCarrier: s(fd, "relayCarrier").slice(0, 40) || "Mondial Relay",
     homeCarrier: s(fd, "homeCarrier").slice(0, 40) || "Colissimo",
     marginPct: pct(s(fd, "marginPct")) ?? 0,
@@ -1603,4 +1608,58 @@ export async function updateNewsletter(fd: FormData) {
   const on = s(fd, "newsletter") === "1";
   await db.update(users).set({ newsletter: on, newsletterAt: on ? new Date() : null }).where(eq(users.id, u.id));
   redirect(`/compte/profil?ok=${on ? "newsletter_on" : "newsletter_off"}`);
+}
+
+/* ───────────── Étiquettes d'envoi ───────────── */
+
+/** Adresse d'expédition du vendeur (expéditeur sur l'étiquette) ; relance les étiquettes en attente */
+export async function updateSenderAddress(fd: FormData) {
+  const u = await requireUser("/compte/boutique");
+  const retour = s(fd, "retour") || "/compte/boutique";
+  const a: ShipAddress = {
+    firstName: s(fd, "firstName").slice(0, 60),
+    lastName: s(fd, "lastName").slice(0, 60),
+    phone: s(fd, "phone").replace(/[^\d+ ]/g, "").slice(0, 20),
+    line1: s(fd, "line1").slice(0, 32),
+    line2: s(fd, "line2").slice(0, 32) || undefined,
+    zip: s(fd, "zip"),
+    city: s(fd, "city").slice(0, 26),
+  };
+  if (!senderComplete(a)) back(retour, "Complète nom, adresse, code postal (5 chiffres), ville et téléphone mobile.");
+  await db.update(users).set({ senderAddress: a, shipZip: a.zip }).where(eq(users.id, u.id));
+  await retrySellerLabels(u.id);
+  redirect(`${retour}${retour.includes("?") ? "&" : "?"}ok=expedition`);
+}
+
+/** Le vendeur relance l'édition de l'étiquette d'une de ses ventes payées */
+export async function sellerGenerateLabel(fd: FormData) {
+  const u = await requireUser("/commandes?vue=ventes");
+  const id = n(fd, "orderId") ?? 0;
+  const o = await db.query.orders.findFirst({ where: and(eq(orders.id, id), eq(orders.sellerId, u.id)) });
+  if (!o) back("/commandes?vue=ventes", "Commande introuvable.");
+  const r = await generateLabel(id);
+  if (!r.ok) back("/commandes?vue=ventes", r.message);
+  redirect("/commandes?vue=ventes&ok=etiquette");
+}
+
+export async function adminGenerateLabel(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "orderId") ?? 0;
+  const r = await generateLabel(id);
+  if (!r.ok) back(`/admin/commandes/${id}`, r.message);
+  redirect(`/admin/commandes/${id}?ok=etiquette`);
+}
+
+/** Étiquette achetée à la main (site Mondial Relay, Packlink…) : l'admin colle le lien */
+export async function adminSetLabel(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "orderId") ?? 0;
+  const url = s(fd, "labelUrl");
+  const num = s(fd, "shipmentNumber").slice(0, 40);
+  if (!/^https:\/\//.test(url)) back(`/admin/commandes/${id}`, "Colle un lien https vers l'étiquette (PDF).");
+  const o = await db.query.orders.findFirst({ where: eq(orders.id, id) });
+  if (!o || !["paid", "shipped"].includes(o.status)) back(`/admin/commandes/${id}`, "L'étiquette ne peut être ajoutée qu'à une commande payée.");
+  await db.update(orders).set({ labelStatus: "ready", labelProvider: "manuel", labelUrl: url, shipmentNumber: num || null, labelError: null }).where(eq(orders.id, id));
+  await notify(o!.sellerId, "etiquette", "Ton étiquette d'envoi est prête", "Imprime-la, colle-la sur le colis et dépose-le.", "/commandes?vue=ventes");
+  redirect(`/admin/commandes/${id}?ok=etiquette`);
 }

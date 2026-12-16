@@ -22,7 +22,7 @@ export default async function WalletPage({ searchParams }: { searchParams: SP })
     walletBalance(user.id),
     walletHistory(user.id),
     db
-      .select({ v: sql<number>`coalesce(sum(${orders.itemCents} + case when ${orders.shippingPayee} = 'seller' then ${orders.shippingCents} else 0 end - ${orders.refundedCents}), 0)`.mapWith(Number), n: sql<number>`count(*)`.mapWith(Number) })
+      .select({ v: sql<number>`coalesce(sum(greatest(${orders.itemCents} - ${orders.refundedCents}, 0)), 0)`.mapWith(Number), n: sql<number>`count(*)`.mapWith(Number) })
       .from(orders)
       .where(and(eq(orders.sellerId, user.id), inArray(orders.status, ["paid", "shipped"]), isNull(orders.releasedAt))),
   ]);

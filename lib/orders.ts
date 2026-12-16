@@ -3,8 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { listings, orders, users } from "./schema";
 import { notify } from "./notify";
-import { getShippingConfig, packlinkDraft, packlinkReady } from "./commerce";
-import type { ParcelSize } from "./shipping-core";
+import { generateLabel } from "./labels";
 
 /** Code de remise en main propre : 8 caractères faciles à lire (sans 0/O ni 1/I) */
 export function handoverCode() {
@@ -31,39 +30,22 @@ export async function onOrderPaid(orderId: number, chargeId: string | null) {
   const how =
     o.shippingMethod === "main_propre"
       ? "Remise en main propre : fixe le rendez-vous, puis scannez vos QR codes pour être payé tout de suite."
-      : o.shippingPayee === "platform"
-        ? "Ton bordereau d'envoi est préparé, retrouve-le dans tes ventes."
-        : `À expédier en ${o.shippingMethod === "relais" ? `point relais ${o.shippingCarrier ?? ""}` : "livraison à domicile"}, puis ajoute le numéro de suivi.`;
+      : "Ton étiquette d'envoi prépayée est dans tes ventes : imprime-la et dépose le colis sous 5 jours.";
   await notify(o.sellerId, "vente", `Vendu ! ${l?.title ?? ""}`.trim(), `${MONEY(o.itemCents)} · ${how}`, "/commandes?vue=ventes");
   await notify(o.buyerId, "achat", "Commande confirmée", "Ton paiement est bloqué jusqu'à ta confirmation de réception.", `/commande/${o.id}`);
 
-  // Bordereau Packlink (la plateforme paie l'envoi)
-  if (o.shippingPayee === "platform" && o.shippingMethod !== "main_propre" && o.shippingService && (!o.demo || process.env.PACKLINK_DRAFT_IN_DEMO === "1")) {
-    const cfg = await getShippingConfig();
-    const seller = await db.query.users.findFirst({ where: eq(users.id, o.sellerId) });
-    if (packlinkReady(cfg) && seller?.shipZip && o.shippingAddress) {
-      const [serviceId, service] = o.shippingService.split("|");
-      try {
-        const ref = await packlinkDraft({
-          id: o.id,
-          serviceId,
-          service: service ?? "",
-          carrier: o.shippingCarrier ?? "",
-          parcel: (l?.parcel ?? "M") as ParcelSize,
-          title: l?.title ?? "Article",
-          valueCents: o.itemCents,
-          seller: { pseudo: seller.pseudo, email: seller.email, zip: seller.shipZip },
-          to: o.shippingAddress,
-          relay: o.relayPoint,
-        });
-        if (ref) await db.update(orders).set({ packlinkRef: ref }).where(eq(orders.id, o.id));
-      } catch (e) {
-        console.error("[packlink] brouillon", e);
-      }
+  // Étiquette d'envoi : éditée maintenant que la commande est payée
+  if (o.shippingMethod !== "main_propre" && (!o.demo || process.env.LABELS_IN_DEMO === "1")) {
+    try {
+      await generateLabel(o.id);
+    } catch (e) {
+      console.error("[etiquette]", e);
     }
   }
 }
 
-/** Montant versé au vendeur à la confirmation de réception */
-export const sellerPayoutCents = (o: { itemCents: number; shippingCents: number; shippingPayee: string }) =>
-  o.itemCents + (o.shippingPayee === "seller" ? o.shippingCents : 0);
+/**
+ * Montant versé au vendeur à la réception : le prix de l'article uniquement.
+ * Livraison et Hallyu Ready Protect restent à la plateforme (qui paie l'étiquette).
+ */
+export const sellerPayoutCents = (o: { itemCents: number }) => o.itemCents;

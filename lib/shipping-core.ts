@@ -33,8 +33,10 @@ export type ShippingConfig = {
   /** grille : tarifs fixes ci-dessous · packlink : tarifs en direct via l'API Packlink PRO */
   provider: "grille" | "packlink";
   methods: Record<ShipMethod, boolean>;
-  /** Grille de prix en centimes, par mode et format */
+  /** Grille de prix en centimes, par mode et format (payée par l'acheteur) */
   grid: Record<"relais" | "domicile", Record<ParcelSize, number>>;
+  /** Coût réel de l'étiquette pour la plateforme (calcul de la marge) */
+  cost: Record<"relais" | "domicile", Record<ParcelSize, number>>;
   /** Transporteurs affichés pour la grille */
   relayCarrier: string;
   homeCarrier: string;
@@ -52,6 +54,10 @@ export const DEFAULT_SHIPPING: ShippingConfig = {
     relais: { S: 390, M: 490, L: 590, XL: 890 },
     domicile: { S: 590, M: 790, L: 990, XL: 1390 },
   },
+  cost: {
+    relais: { S: 330, M: 400, L: 500, XL: 750 },
+    domicile: { S: 500, M: 650, L: 850, XL: 1200 },
+  },
   relayCarrier: "Mondial Relay",
   homeCarrier: "Colissimo",
   marginPct: 0,
@@ -68,18 +74,18 @@ export type Quote = {
   service: string;
   serviceId?: string;
   delay?: string;
-  /** Bordereau fourni par la plateforme (Packlink) ou envoi par le vendeur */
+  /** Les frais de port reviennent toujours à la plateforme, qui fournit l'étiquette */
   payee: "seller" | "platform";
 };
 
 export function gridQuotes(cfg: ShippingConfig, parcel: ParcelSize, handOver: boolean): Quote[] {
   const q: Quote[] = [];
   if (cfg.methods.relais)
-    q.push({ method: "relais", cents: cfg.grid.relais[parcel], carrier: cfg.relayCarrier, service: "Point relais", delay: "3 à 5 jours", payee: "seller" });
+    q.push({ method: "relais", cents: cfg.grid.relais[parcel], costCents: cfg.cost.relais[parcel], carrier: cfg.relayCarrier, service: "Point relais", delay: "3 à 5 jours", payee: "platform" });
   if (cfg.methods.domicile)
-    q.push({ method: "domicile", cents: cfg.grid.domicile[parcel], carrier: cfg.homeCarrier, service: "Livraison à domicile", delay: "2 à 3 jours", payee: "seller" });
+    q.push({ method: "domicile", cents: cfg.grid.domicile[parcel], costCents: cfg.cost.domicile[parcel], carrier: cfg.homeCarrier, service: "Livraison à domicile", delay: "2 à 3 jours", payee: "platform" });
   if (cfg.methods.main_propre && handOver)
-    q.push({ method: "main_propre", cents: 0, carrier: "", service: "Remise en main propre", payee: "seller" });
+    q.push({ method: "main_propre", cents: 0, costCents: 0, carrier: "", service: "Remise en main propre", payee: "platform" });
   return q;
 }
 

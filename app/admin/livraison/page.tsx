@@ -1,5 +1,6 @@
 import { adminSaveShipping } from "@/app/actions";
 import { getShippingConfig, packlinkKey } from "@/lib/commerce";
+import { mrCredentials } from "@/lib/mondialrelay";
 import { PARCELS, METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
 import { AdminTitle, Card } from "@/components/AdminUI";
 import Flash from "@/components/Flash";
@@ -15,6 +16,7 @@ export default async function AdminShipping({ searchParams }: { searchParams: SP
   const cfg = await getShippingConfig();
   const hasKey = !!packlinkKey();
   const mr = process.env.NEXT_PUBLIC_MONDIAL_RELAY_BRAND;
+  const mrOn = !!mrCredentials();
 
   return (
     <div className="space-y-6">
@@ -25,7 +27,7 @@ export default async function AdminShipping({ searchParams }: { searchParams: SP
         <Card>
           <h2 className="font-bold">Source des tarifs</h2>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
-            <Choice name="provider" value="grille" checked={cfg.provider === "grille"} title="Grille fixe" text="Tes tarifs ci-dessous. Le vendeur expédie lui-même et reçoit les frais de port avec sa vente." />
+            <Choice name="provider" value="grille" checked={cfg.provider === "grille"} title="Grille fixe" text="Tes tarifs ci-dessous, payés par l'acheteur. L'étiquette est éditée automatiquement (Mondial Relay) et le vendeur ne reçoit que le prix de l'article." />
             <Choice
               name="provider"
               value="packlink"
@@ -71,8 +73,8 @@ export default async function AdminShipping({ searchParams }: { searchParams: SP
               <thead className="text-left text-[12px] text-stone">
                 <tr>
                   <th className="py-2 font-semibold">Format</th>
-                  <th className="py-2 font-semibold">Point relais (€)</th>
-                  <th className="py-2 font-semibold">Domicile (€)</th>
+                  <th className="py-2 font-semibold">Relais : prix / coût (€)</th>
+                  <th className="py-2 font-semibold">Domicile : prix / coût (€)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -82,8 +84,18 @@ export default async function AdminShipping({ searchParams }: { searchParams: SP
                       <span className="font-bold">{p.label}</span>
                       <span className="block text-[12px] text-stone">{p.hint}</span>
                     </td>
-                    <td className="py-2 pr-3"><input name={`grid.relais.${p.v}`} defaultValue={eur(cfg.grid.relais[p.v])} inputMode="decimal" className="field w-28 py-2" /></td>
-                    <td className="py-2"><input name={`grid.domicile.${p.v}`} defaultValue={eur(cfg.grid.domicile[p.v])} inputMode="decimal" className="field w-28 py-2" /></td>
+                    <td className="py-2 pr-3">
+                      <span className="flex gap-1.5">
+                        <input name={`grid.relais.${p.v}`} defaultValue={eur(cfg.grid.relais[p.v])} inputMode="decimal" aria-label="Prix relais" className="field w-24 py-2" />
+                        <input name={`cost.relais.${p.v}`} defaultValue={eur(cfg.cost.relais[p.v])} inputMode="decimal" aria-label="Coût relais" className="field w-24 bg-muted py-2" />
+                      </span>
+                    </td>
+                    <td className="py-2">
+                      <span className="flex gap-1.5">
+                        <input name={`grid.domicile.${p.v}`} defaultValue={eur(cfg.grid.domicile[p.v])} inputMode="decimal" aria-label="Prix domicile" className="field w-24 py-2" />
+                        <input name={`cost.domicile.${p.v}`} defaultValue={eur(cfg.cost.domicile[p.v])} inputMode="decimal" aria-label="Coût domicile" className="field w-24 bg-muted py-2" />
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -112,6 +124,17 @@ export default async function AdminShipping({ searchParams }: { searchParams: SP
         <Card>
           <h2 className="font-bold">Mondial Relay</h2>
           <p className="mt-1 text-[14px]">
+            Étiquettes :{" "}
+            {mrOn ? (
+              <strong className="text-jade">API branchée (enseigne {process.env.MONDIAL_RELAY_ENSEIGNE}). Chaque commande payée en point relais reçoit son étiquette automatiquement.</strong>
+            ) : (
+              <>
+                <strong className="text-alert">non branchées.</strong> Ajoute <code className="rounded bg-muted px-1">MONDIAL_RELAY_ENSEIGNE</code> et{" "}
+                <code className="rounded bg-muted px-1">MONDIAL_RELAY_PRIVATE_KEY</code> (fournis par Mondial Relay avec ton contrat) dans Vercel. En attendant, les étiquettes passent par Packlink si la clé est présente, sinon tu les ajoutes à la main dans chaque commande.
+              </>
+            )}
+          </p>
+          <p className="mt-2 text-[14px]">
             Le choix du point relais utilise le widget officiel Mondial Relay.{" "}
             {mr ? (
               <>Code enseigne configuré : <strong>{mr}</strong>.</>

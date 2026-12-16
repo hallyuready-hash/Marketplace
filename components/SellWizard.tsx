@@ -314,12 +314,12 @@ export default function SellWizard({
               <div className="flex justify-between"><span>Tu reçois</span><strong className="text-[18px] text-jade">{validPrice ? fmt(cents) : "—"}</strong></div>
               <p className="text-[12px] text-stone">
                 0 % de commission.{" "}
-                {fees.live ? "Le bordereau d'envoi prépayé t'est fourni." : "Les frais de port payés par l'acheteur te sont reversés."}
+                Tu reçois le prix de ton article. L&apos;étiquette d&apos;envoi prépayée t&apos;est fournie dès que la commande est payée.
               </p>
               <div className="mt-3 border-t border-line pt-2 text-[13px] text-stone">
                 <div className="flex justify-between"><span>L&apos;acheteur paie</span><span>{validPrice ? `dès ${fmt(cents + buyerFee + shipFrom)}` : "—"}</span></div>
                 <div className="flex justify-between"><span>dont Hallyu Ready Protect</span><span>{validPrice ? (buyerFee ? fmt(buyerFee) : "offert") : "—"}</span></div>
-                <div className="flex justify-between"><span>dont livraison</span><span>{fees.live ? "selon distance" : `dès ${fmt(shipFrom)}`}</span></div>
+                <div className="flex justify-between"><span>dont livraison (étiquette fournie)</span><span>{fees.live ? "selon distance" : `dès ${fmt(shipFrom)}`}</span></div>
               </div>
             </div>
           </div>

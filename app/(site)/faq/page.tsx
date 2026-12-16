@@ -19,7 +19,7 @@ const SECTIONS: { title: string; items: [string, string][] }[] = [
   {
     title: "Vendre",
     items: [
-      ["Combien coûte la vente ?", "Rien : 0 % de commission. Le prix de ton annonce est crédité sur ton wallet à la réception. Tu peux l'utiliser pour tes achats ou le retirer sur ton compte bancaire une fois tes paiements Stripe Connect activés."],
+      ["Combien coûte la vente ?", "Rien : 0 % de commission. Le prix de ton annonce est crédité sur ton wallet à la réception, et l'étiquette d'envoi Mondial Relay prépayée t'est fournie dès que la commande est payée. Tu peux l'utiliser pour tes achats ou le retirer sur ton compte bancaire une fois tes paiements Stripe Connect activés."],
       ["Quand suis-je payé ?", "Dès que l'acheteur confirme la réception. Le virement part vers ton compte bancaire via Stripe."],
       ["Pourquoi vérifier mon identité ?", "C'est une obligation légale pour recevoir des paiements, et ce qui rassure les acheteurs. Elle est faite par Stripe, nous ne stockons pas tes pièces d'identité."],
     ],

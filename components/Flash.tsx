@@ -32,6 +32,8 @@ const OK: Record<string, string> = {
   livraison: "Informations de livraison enregistrées.",
   newsletter_on: "C'est noté, tu recevras la newsletter Hallyu Ready.",
   newsletter_off: "Tu ne recevras plus la newsletter.",
+  expedition: "Adresse d'expédition enregistrée. Tes étiquettes en attente sont en cours d'édition.",
+  etiquette: "Étiquette d'envoi éditée.",
   "1": "C'est fait.",
 };
 

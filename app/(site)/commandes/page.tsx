@@ -4,7 +4,9 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { listings, orders, reviews, users } from "@/lib/schema";
-import { confirmDelivery, leaveReview, markShipped } from "@/app/actions";
+import { confirmDelivery, leaveReview, markShipped, sellerGenerateLabel } from "@/app/actions";
+import SenderAddressForm from "@/components/SenderAddressForm";
+import { senderComplete } from "@/lib/labels";
 import { euros, timeAgo } from "@/lib/format";
 import { sellerPayoutCents } from "@/lib/orders";
 import { METHOD_LABEL, type ShipMethod } from "@/lib/shipping-core";
@@ -25,6 +27,8 @@ const STATUS: Record<string, string> = {
 
 export default async function OrdersPage({ searchParams }: { searchParams: SP }) {
   const user = await requireUser("/commandes");
+  const senderAddress = user.senderAddress;
+  const senderOk = senderComplete(senderAddress);
   const sp = await searchParams;
   const ventes = sp.vue === "ventes";
 
@@ -94,27 +98,48 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
                     {o.shippingAddress.line2 ? `, ${o.shippingAddress.line2}` : ""}, {o.shippingAddress.zip} {o.shippingAddress.city} · {o.shippingAddress.phone}
                   </p>
                 )}
-                {ventes && o.status === "paid" && o.shippingPayee === "platform" && (
-                  <p className="mt-1">
-                    {o.packlinkRef ? (
-                      <a href={`/api/commande/etiquette?id=${o.id}`} className="font-bold underline">Télécharger le bordereau prépayé</a>
-                    ) : (
-                      "Bordereau prépayé en préparation par Hallyu Ready."
-                    )}
-                  </p>
-                )}
-                {ventes && o.status === "paid" && o.shippingPayee === "seller" && o.shippingMethod !== "main_propre" && (
-                  <p className="mt-1 text-stone">Tu achètes l&apos;envoi toi-même : les {euros(o.shippingCents)} de livraison te sont reversés avec la vente.</p>
-                )}
               </div>
             )}
             {o.tracking && <p className="mt-2 text-xs">Suivi : {o.tracking}</p>}
 
             {ventes && o.status === "paid" && o.shippingMethod !== "main_propre" && (
+              <div className="mt-3 rounded-[10px] border-2 border-ink p-3 text-[13px]">
+                {o.labelStatus === "ready" && o.labelUrl ? (
+                  <>
+                    <p className="font-extrabold">Étiquette prépayée {o.labelProvider === "mondialrelay" ? "Mondial Relay" : ""} prête</p>
+                    <p className="mt-0.5 text-stone">
+                      Imprime-la, colle-la sur le colis{o.labelProvider === "mondialrelay" ? " et dépose-le dans n'importe quel Point Relais Mondial Relay" : ""} sous 5 jours.
+                      {o.shipmentNumber ? ` N° d'expédition ${o.shipmentNumber}.` : ""}
+                    </p>
+                    <a href={`/api/commande/etiquette?id=${o.id}`} target="_blank" rel="noreferrer" className="btn mt-2 w-full bg-seal hover:bg-seal/90">
+                      Télécharger l&apos;étiquette
+                    </a>
+                  </>
+                ) : !senderOk ? (
+                  <>
+                    <p className="font-extrabold">Ajoute ton adresse d&apos;expédition pour éditer l&apos;étiquette</p>
+                    <p className="mt-0.5 text-stone">Elle est imprimée comme expéditeur sur l&apos;étiquette, jamais affichée sur le site.</p>
+                    <SenderAddressForm value={senderAddress} retour="/commandes?vue=ventes" compact />
+                  </>
+                ) : (
+                  <>
+                    <p className="font-extrabold">Étiquette prépayée en préparation</p>
+                    <p className="mt-0.5 text-stone">
+                      {o.labelProvider === "packlink" ? "Elle sera disponible ici dès sa validation par Hallyu Ready." : "Hallyu Ready prépare ton étiquette, tu seras prévenu·e."}
+                    </p>
+                    <form action={sellerGenerateLabel} className="mt-2">
+                      <input type="hidden" name="orderId" value={o.id} />
+                      <button className="btn-ghost w-full">Réessayer maintenant</button>
+                    </form>
+                  </>
+                )}
+              </div>
+            )}
+            {ventes && o.status === "paid" && o.shippingMethod !== "main_propre" && (
               <form action={markShipped} className="mt-3 flex gap-2">
                 <input type="hidden" name="orderId" value={o.id} />
-                <input name="tracking" required placeholder="N° de suivi du colis" className="field py-1.5 text-sm" />
-                <button className="btn-ink px-3 py-1.5">Expédié</button>
+                <input name="tracking" required defaultValue={o.shipmentNumber ?? ""} placeholder="N° de suivi du colis" aria-label="Numéro de suivi" className="field py-1.5 text-sm" />
+                <button className="btn-ink shrink-0 px-3 py-1.5">Colis déposé</button>
               </form>
             )}
             {o.status === "paid" && o.shippingMethod === "main_propre" && (

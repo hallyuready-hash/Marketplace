@@ -38,8 +38,8 @@ export default async function CGV() {
       <h2>3. Paiement et séquestre</h2>
       <p>
         Le paiement s&apos;effectue par carte via Stripe, ou avec le solde du porte-monnaie (wallet) de l&apos;acheteur. Le montant est conservé jusqu&apos;à la
-        confirmation de réception par l&apos;acheteur, puis le prix (et, lorsqu&apos;il expédie lui-même, les frais d&apos;envoi) est crédité sur le wallet du
-        vendeur. En l&apos;absence de confirmation ou de litige dans un délai de {escrow.autoReleaseDays} jours après l&apos;expédition, la réception est réputée confirmée.
+        confirmation de réception par l&apos;acheteur, puis le prix de l&apos;article est crédité sur le wallet du vendeur. Les frais de livraison et
+        Hallyu Ready Protect sont conservés par Hallyu Ready, qui fournit au vendeur l&apos;étiquette d&apos;envoi prépayée, éditée une fois la commande payée. En l&apos;absence de confirmation ou de litige dans un délai de {escrow.autoReleaseDays} jours après l&apos;expédition, la réception est réputée confirmée.
       </p>
       <p>
         Remise en main propre : la réception est confirmée lorsque l&apos;une des parties scanne le QR code (ou saisit le code) présenté par l&apos;autre au

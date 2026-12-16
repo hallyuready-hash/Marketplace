@@ -20,6 +20,8 @@
 - **Tunnel d'achat complet** (/acheter) : livraison (point relais Mondial Relay, domicile, main propre), coordonnées, récapitulatif et paiement, puis page de suivi de commande
 - **Hallyu Ready Protect** : frais de protection acheteur réglables dans l'admin (taux, part fixe, minimum, maximum, offert sous un prix), par univers et par annonce (Auto / Toujours / Offert, aussi en lot)
 - **Livraison** : grille de tarifs réglable dans l'admin, ou tarifs en direct via l'API Packlink PRO (avec marge) et création automatique du brouillon d'envoi
+- **Étiquettes Mondial Relay** : éditées automatiquement par l'API Mondial Relay dès que la commande est payée (jamais avant) ; le vendeur la télécharge depuis ses ventes. Sinon Packlink, ou lien ajouté à la main par l'admin
+- **Répartition** : le vendeur reçoit le prix de l'article ; la livraison et Hallyu Ready Protect sont encaissés par Hallyu Ready, qui paie l'étiquette
 - **Wallet** : les ventes sont créditées sur le wallet, utilisable pour payer un achat (en tout ou en partie) ; retrait vers la banque uniquement avec Stripe Connect validé
 - **Remise en main propre par QR code** : chacun a un QR code et un code de secours ; le scan par l'autre partie débloque le paiement immédiatement
 - **Inscription** : acceptation obligatoire des CGV (horodatée), newsletter facultative (modifiable dans le profil, export CSV dans l'admin)
@@ -112,6 +114,7 @@ Variables d'environnement facultatives (Vercel → Settings → Environment Vari
 | Variable | Rôle |
 | --- | --- |
 | `PACKLINK_API_KEY` | Clé API Packlink PRO (pro.packlink.com → Paramètres → Packlink PRO API key). Active les tarifs en direct et les bordereaux prépayés. Choisis ensuite « Packlink PRO » dans Admin → Livraison. |
+| `MONDIAL_RELAY_ENSEIGNE` / `MONDIAL_RELAY_PRIVATE_KEY` | Code enseigne et clé privée de ton contrat Mondial Relay : édition automatique des étiquettes. Test de connexion : `/api/admin/mondial-relay-test` (connecté en admin). |
 | `CRON_SECRET` | Protège la libération automatique du séquestre (tâche quotidienne Vercel définie dans `vercel.json`). |
 | `NEXT_PUBLIC_MONDIAL_RELAY_BRAND` | Ton code enseigne Mondial Relay, pour le widget de choix du point relais. Sans lui, le code de test Mondial Relay est utilisé. |
 

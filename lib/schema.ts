@@ -33,6 +33,8 @@ export const users = pgTable("users", {
   // Informations de livraison enregistrées (préremplies au paiement)
   shipAddress: jsonb("ship_address").$type<ShipAddress | null>(),
   shipRelay: jsonb("ship_relay").$type<RelayPoint | null>(),
+  // Adresse d'expédition du vendeur (expéditeur sur l'étiquette)
+  senderAddress: jsonb("sender_address").$type<ShipAddress | null>(),
   // Consentements
   newsletter: boolean("newsletter").notNull().default(false),
   newsletterAt: timestamp("newsletter_at"),
@@ -196,6 +198,12 @@ export const orders = pgTable("orders", {
   shippingAddress: jsonb("shipping_address").$type<ShipAddress | null>(),
   relayPoint: jsonb("relay_point").$type<RelayPoint | null>(),
   packlinkRef: text("packlink_ref"),
+  // Étiquette d'envoi (éditée seulement une fois la commande payée)
+  labelStatus: text("label_status"), // pending | ready | error | manual
+  labelProvider: text("label_provider"), // mondialrelay | packlink | manuel
+  labelUrl: text("label_url"),
+  labelError: text("label_error"),
+  shipmentNumber: text("shipment_number"),
   // Coût réel de l'envoi (tarif Packlink avant marge), pour calculer la marge livraison
   shippingCostCents: integer("shipping_cost_cents"),
   // Séquestre

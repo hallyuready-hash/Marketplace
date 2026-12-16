@@ -46,6 +46,10 @@ export async function getShippingConfig(): Promise<ShippingConfig> {
       relais: { ...DEFAULT_SHIPPING.grid.relais, ...c.grid?.relais },
       domicile: { ...DEFAULT_SHIPPING.grid.domicile, ...c.grid?.domicile },
     },
+    cost: {
+      relais: { ...DEFAULT_SHIPPING.cost.relais, ...c.cost?.relais },
+      domicile: { ...DEFAULT_SHIPPING.cost.domicile, ...c.cost?.domicile },
+    },
   };
 }
 
