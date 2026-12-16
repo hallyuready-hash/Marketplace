@@ -4,7 +4,9 @@ import bcrypt from "bcryptjs";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { put } from "@vercel/blob";
+import { storeImage } from "@/lib/media";
+import { handleError, isReserved, normalizeHandle } from "@/lib/handles";
+import { sql as rawSql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   albums,
@@ -42,12 +44,12 @@ const back = (path: string, msg: string): never =>
 
 export async function signup(fd: FormData) {
   const email = s(fd, "email").toLowerCase();
-  const pseudo = s(fd, "pseudo");
+  const pseudo = normalizeHandle(s(fd, "pseudo"));
   const password = s(fd, "password");
   const suite = s(fd, "suite") || "/";
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) back("/inscription", "Adresse e-mail invalide.");
-  if (!/^[a-zA-Z0-9_.-]{3,20}$/.test(pseudo))
-    back("/inscription", "Pseudo : 3 à 20 caractères (lettres, chiffres, _ . -).");
+  const handleErr = handleError(pseudo);
+  if (handleErr) back("/inscription", handleErr);
   if (password.length < 8) back("/inscription", "Mot de passe : 8 caractères minimum.");
   if (fd.get("adulte") !== "on")
     back("/inscription", "Il faut avoir 18 ans ou plus pour acheter, vendre ou échanger.");
@@ -59,7 +61,7 @@ export async function signup(fd: FormData) {
     .where(eq(users.email, email))
     .limit(1);
   if (taken.length) back("/inscription", "Un compte existe déjà avec cet e-mail.");
-  const pseudoTaken = await db.select({ id: users.id }).from(users).where(eq(users.pseudo, pseudo)).limit(1);
+  const pseudoTaken = await db.select({ id: users.id }).from(users).where(rawSql`lower(${users.pseudo}) = ${pseudo.toLowerCase()}`).limit(1);
   if (pseudoTaken.length) back("/inscription", "Ce pseudo est déjà pris.");
 
   const passwordHash = await bcrypt.hash(password, 10);
@@ -96,18 +98,14 @@ export async function updateProfile(fd: FormData) {
 
 /* ───────────────────────── Annonces ───────────────────────── */
 
-async function uploadImages(fd: FormData): Promise<string[]> {
+async function uploadImages(fd: FormData, userId: number): Promise<string[]> {
   const out: string[] = [];
   const files = fd.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0);
-  if (files.length && process.env.BLOB_READ_WRITE_TOKEN) {
-    for (const f of files.slice(0, 4)) {
-      if (!f.type.startsWith("image/")) continue;
-      if (f.size > 8 * 1024 * 1024) continue;
-      const blob = await put(`annonces/${Date.now()}-${f.name.replace(/[^a-zA-Z0-9.]/g, "")}`, f, {
-        access: "public",
-        addRandomSuffix: true,
-      });
-      out.push(blob.url);
+  for (const f of files.slice(0, 4)) {
+    try {
+      out.push(await storeImage(f, "annonces", userId));
+    } catch {
+      /* image refusée (format ou taille) : on continue avec les autres */
     }
   }
   const urls = s(fd, "photo_urls")
@@ -168,7 +166,7 @@ export async function createListing(fd: FormData) {
       .join(" · ");
   }
 
-  const images = await uploadImages(fd);
+  const images = await uploadImages(fd, u.id);
   const [l] = await db
     .insert(listings)
     .values({
@@ -816,19 +814,6 @@ async function saveSetting(key: string, value: string | null) {
   }
 }
 
-/** Stocke une image : Vercel Blob si configuré, sinon intégrée en base (petites images uniquement) */
-async function storeImage(f: File): Promise<string> {
-  if (!f.type.startsWith("image/")) throw new Error("Ce fichier n'est pas une image.");
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    if (f.size > 8 * 1024 * 1024) throw new Error("Image trop lourde (8 Mo maximum).");
-    const blob = await put(`site/${Date.now()}-${f.name.replace(/[^a-zA-Z0-9.]/g, "")}`, f, { access: "public", addRandomSuffix: true });
-    return blob.url;
-  }
-  if (f.size > 1.5 * 1024 * 1024)
-    throw new Error("Sans Vercel Blob, l'image doit faire moins de 1,5 Mo. Active Vercel Blob pour des images plus lourdes.");
-  const b64 = Buffer.from(await f.arrayBuffer()).toString("base64");
-  return `data:${f.type};base64,${b64}`;
-}
 
 export async function adminSaveImage(fd: FormData) {
   await requireAdmin();
@@ -843,7 +828,7 @@ export async function adminSaveImage(fd: FormData) {
     let value: string | null = null;
     if (file instanceof File && file.size > 0) {
       try {
-        value = await storeImage(file);
+        value = await storeImage(file, "site");
       } catch (e) {
         back(back_, (e as Error).message);
       }
@@ -916,4 +901,53 @@ export async function openStripeDashboard() {
   if (!stripeEnabled() || !u.stripeAccountId) back("/compte/paiements", "Active d'abord tes paiements.");
   const link = await stripe().accounts.createLoginLink(u.stripeAccountId!);
   redirect(link.url);
+}
+
+/* ───────────────────────── Boutique personnalisée ───────────────────────── */
+
+const ACCENTS = ["#111111", "#E3001B", "#1F7A5A", "#2D4FA3", "#6B4FA0", "#C2457A", "#B8862B", "#0E8A7E"];
+
+export async function updateShop(fd: FormData) {
+  const u = await requireUser("/compte/boutique");
+  const path = "/compte/boutique";
+  const pseudo = normalizeHandle(s(fd, "pseudo"));
+  if (pseudo !== u.pseudo) {
+    const err = handleError(pseudo);
+    if (err) back(path, err);
+    const taken = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(rawSql`lower(${users.pseudo}) = ${pseudo.toLowerCase()}`, ne(users.id, u.id)))
+      .limit(1);
+    if (taken.length) back(path, `@${pseudo} est déjà pris.`);
+  }
+  const shopName = s(fd, "shopName").slice(0, 40);
+  if (shopName && isReserved(shopName))
+    back(path, "Ce nom de boutique est réservé : il ne doit pas faire penser à la plateforme.");
+  const accent = ACCENTS.includes(s(fd, "accent")) ? s(fd, "accent") : null;
+
+  const patch: Partial<typeof users.$inferInsert> = {
+    pseudo,
+    shopName: shopName || null,
+    bio: s(fd, "bio").slice(0, 280) || null,
+    accent,
+  };
+  for (const key of ["avatar", "banner"] as const) {
+    if (fd.get(`${key}_remove`) === "on") {
+      patch[key] = null;
+      continue;
+    }
+    const f = fd.get(key);
+    if (f instanceof File && f.size > 0) {
+      try {
+        patch[key] = await storeImage(f, key === "avatar" ? "avatars" : "bannieres", u.id);
+      } catch (e) {
+        back(path, (e as Error).message);
+      }
+    }
+  }
+  await db.update(users).set(patch).where(eq(users.id, u.id));
+  revalidatePath(`/vendeur/${pseudo}`);
+  revalidatePath(path);
+  redirect(`${path}?ok=boutique`);
 }

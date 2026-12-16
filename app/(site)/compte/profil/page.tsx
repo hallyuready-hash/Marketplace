@@ -21,7 +21,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
           <div><dt className="text-stone">Pseudo</dt><dd className="font-bold">@{user.pseudo}</dd></div>
           <div><dt className="text-stone">E-mail</dt><dd className="font-bold">{user.email}</dd></div>
           <div><dt className="text-stone">Membre</dt><dd className="font-bold">{timeAgo(user.createdAt)}</dd></div>
-          <div><dt className="text-stone">Profil public</dt><dd><Link href={`/vendeur/${encodeURIComponent(user.pseudo)}`} className="font-bold underline">Voir ma boutique</Link></dd></div>
+          <div><dt className="text-stone">Profil public</dt><dd><Link href={`/@${encodeURIComponent(user.pseudo)}`} className="font-bold underline">Voir ma boutique</Link></dd></div>
         </dl>
       </section>
       <section className="rounded-[12px] border border-line p-5">

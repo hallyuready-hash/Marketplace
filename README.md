@@ -14,6 +14,8 @@
 - Univers **Créations & fait-main** (fanart, bijoux, crochet, tenues de doll, customisation de toploaders, stickers, déco), annonces automatiquement marquées « non officiel »
 - Admin › Apparence : photo de fond du hero (avec réglage d'assombrissement), visuel à droite du hero, photos des deux vignettes, textes et lien du bouton du hero
 - Bouton « + Vendre » dans le header et flottant sur mobile
+- **Boutiques personnalisées** : photo de profil, bannière, nom de boutique, couleur, présentation, @pseudo modifiable ; adresse courte `hallyu-ready.com/@pseudo` ; pseudos et noms évoquant la plateforme (admin, support, Hallyu Ready…) refusés
+- Photos sans Vercel Blob : stockées en base (1,5 Mo max) et servies par `/api/media/[id]`
 - Wishlist avec alertes automatiques, suivi des groupes
 - Binder : collection par album et membre, taux de complétion, cases vides → recherche de la carte
 - Avis vendeurs, notifications, admin (comebacks, ajout de groupes et d'albums), sitemap et SEO

@@ -22,12 +22,14 @@ export default function SellWizard({
   catalog,
   action,
   uploads,
+  maxPhotoMb = 8,
   fees,
   prefill = {},
 }: {
   catalog: Catalog;
   action: (fd: FormData) => Promise<void>;
   uploads: boolean;
+  maxPhotoMb?: number;
   fees: Fees;
   prefill?: Prefill;
 }) {
@@ -235,7 +237,7 @@ export default function SellWizard({
             <button type="button" onClick={() => fileRef.current?.click()} className="mt-4 grid w-full place-items-center rounded-[12px] border-2 border-dashed border-line px-4 py-10 text-center hover:border-ink">
               <span className="text-[28px] leading-none">+</span>
               <span className="mt-1 font-bold">Choisir des photos</span>
-              <span className="text-[12px] text-stone">JPG ou PNG, 8 Mo maximum par photo</span>
+              <span className="text-[12px] text-stone">JPG ou PNG, {String(maxPhotoMb).replace(".", ",")} Mo maximum par photo</span>
             </button>
           </>
         ) : (

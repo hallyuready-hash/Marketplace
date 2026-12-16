@@ -46,7 +46,7 @@ export default async function AccountHome({ searchParams }: { searchParams: SP }
   const steps = [
     { done: paymentsReady, label: "Activer mes paiements (vérification d'identité)", href: "/compte/paiements" },
     { done: online.n + soldListings.n > 0, label: "Publier ma première annonce", href: "/vendre" },
-    { done: !!user.bio, label: "Compléter mon profil", href: "/compte/profil" },
+    { done: !!(user.avatar && user.bio), label: "Personnaliser ma boutique (photo, bannière, présentation)", href: "/compte/boutique" },
     { done: fol.n > 0, label: "Suivre mes groupes pour recevoir les alertes", href: "/photocards" },
   ];
   const todo = steps.filter((s) => !s.done).length;

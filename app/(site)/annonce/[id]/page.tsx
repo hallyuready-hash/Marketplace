@@ -12,6 +12,7 @@ import { cityBySlug, modeLabel } from "@/lib/constants";
 import { addWish, buy, removeListing } from "@/app/actions";
 import { stripeEnabled } from "@/lib/stripe";
 import Flash from "@/components/Flash";
+import Avatar from "@/components/Avatar";
 import Grid from "@/components/Grid";
 
 export const dynamic = "force-dynamic";
@@ -178,15 +179,18 @@ export default async function ListingPage({ params, searchParams }: { params: P;
 
           {l.description && <p className="mt-5 whitespace-pre-line text-[15px] leading-relaxed">{l.description}</p>}
 
-          <Link href={`/vendeur/${encodeURIComponent(l.sellerPseudo)}`} className="mt-6 flex items-center justify-between border border-line bg-card px-4 py-3 hover:bg-muted">
-            <span>
-              <span className="block text-[12px] font-bold text-stone">Vendeur</span>
-              <span className="font-extrabold">@{l.sellerPseudo}</span>
-              {l.sellerVerified && <span className="ml-2 rounded-[4px] bg-jade/10 px-1.5 py-0.5 text-[11px] font-bold text-jade">Identité vérifiée</span>}
-              <span className="block text-[12px] text-stone">Membre {timeAgo(l.sellerSince)}</span>
+          <Link href={`/@${encodeURIComponent(l.sellerPseudo)}`} className="mt-6 flex items-center gap-3 rounded-[12px] border border-line px-4 py-3 hover:bg-muted">
+            <Avatar src={l.sellerAvatar} name={l.sellerShopName ?? l.sellerPseudo} size={48} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-extrabold">{l.sellerShopName ?? `@${l.sellerPseudo}`}</span>
+              <span className="block text-[12px] text-stone">
+                @{l.sellerPseudo} · membre {timeAgo(l.sellerSince)}
+              </span>
+              {l.sellerVerified && <span className="mt-1 inline-block rounded-[4px] bg-jade/10 px-1.5 py-0.5 text-[11px] font-bold text-jade">Identité vérifiée</span>}
             </span>
-            <span className="text-sm">
-              {rating.n ? `★ ${Number(rating.avg).toFixed(1)} (${rating.n})` : "Nouveau"}
+            <span className="shrink-0 text-right text-[13px]">
+              <span className="block font-bold">{rating.n ? `★ ${Number(rating.avg).toFixed(1)}` : "Nouveau"}</span>
+              <span className="text-stone">{rating.n ? `${rating.n} avis` : "Voir la boutique"}</span>
             </span>
           </Link>
 

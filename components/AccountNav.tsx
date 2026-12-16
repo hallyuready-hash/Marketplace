@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const ITEMS: [string, string][] = [
   ["/compte", "Vue d'ensemble"],
+  ["/compte/boutique", "Ma boutique"],
   ["/compte/annonces", "Mes annonces"],
   ["/commandes?vue=ventes", "Mes ventes"],
   ["/commandes", "Mes achats"],

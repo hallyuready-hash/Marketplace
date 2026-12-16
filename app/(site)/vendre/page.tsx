@@ -28,7 +28,8 @@ export default async function SellPage({ searchParams }: { searchParams: SP }) {
       <SellWizard
         catalog={catalog}
         action={createListing}
-        uploads={!!process.env.BLOB_READ_WRITE_TOKEN}
+        uploads={true}
+        maxPhotoMb={process.env.BLOB_READ_WRITE_TOKEN ? 8 : 1.5}
         fees={{
           pct: parseFloat(process.env.BUYER_FEE_PERCENT || "5"),
           fixed: parseInt(process.env.BUYER_FEE_FIXED_CENTS || "70", 10),

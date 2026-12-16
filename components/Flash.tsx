@@ -9,6 +9,7 @@ const OK: Record<string, string> = {
   groupe: "Groupe ajouté.",
   demande: "Ta recherche est en ligne. Les vendeurs qui ont l'article sont prévenus.",
   offre: "Offre envoyée au fan qui cherche cet article.",
+  boutique: "Boutique mise à jour.",
   prix: "Prix mis à jour. En cas de baisse, les fans qui suivent cet article sont prévenus.",
   apparence: "Apparence mise à jour. Les changements sont visibles sur l'accueil.",
   "1": "C'est fait.",

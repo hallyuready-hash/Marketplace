@@ -16,8 +16,9 @@ export default async function SignupPage({ searchParams }: { searchParams: SP })
       <form action={signup} className="panel space-y-4 p-5">
         <input type="hidden" name="suite" value={sp.suite ?? "/"} />
         <div>
-          <label className="label" htmlFor="pseudo">Pseudo</label>
+          <label className="label" htmlFor="pseudo">Ton @pseudo (adresse de ta boutique)</label>
           <input id="pseudo" name="pseudo" required minLength={3} maxLength={20} pattern="[a-zA-Z0-9_.\-]{3,20}" autoComplete="username" className="field" />
+          <p className="mt-1 text-[12px] text-stone">3 à 20 caractères. Les pseudos qui évoquent la plateforme (admin, support…) sont réservés.</p>
         </div>
         <div>
           <label className="label" htmlFor="email">E-mail</label>

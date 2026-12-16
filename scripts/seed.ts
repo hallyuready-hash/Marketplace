@@ -85,7 +85,12 @@ async function seedDemo() {
   for (const p of pseudos) {
     const email = `${p.replace(/[^a-z]/g, "")}@demo.local`;
     let u = await db.query.users.findFirst({ where: eq(users.email, email) });
-    if (!u) [u] = await db.insert(users).values({ email, pseudo: p, passwordHash: hash, isAdult: true }).returning();
+    const shop: Record<string, { shopName: string; accent: string; bio: string }> = {
+      minji_collect: { shopName: "Le binder de Minji", accent: "#C2457A", bio: "Collectionneuse aespa et NewJeans. Envoi en sleeve + toploader sous 48 h." },
+      "skz.binder": { shopName: "SKZ Binder", accent: "#E3001B", bio: "Tout Stray Kids, de 5-STAR à HOP. Échanges bienvenus." },
+      carat_lille: { shopName: "Carat Lille", accent: "#2D4FA3", bio: "SEVENTEEN et merch de concert. Main propre à Lille." },
+    };
+    if (!u) [u] = await db.insert(users).values({ email, pseudo: p, passwordHash: hash, isAdult: true, ...shop[p] }).returning();
     ids.push(u.id);
   }
   const existing = await db.select({ id: listings.id }).from(listings).limit(1);

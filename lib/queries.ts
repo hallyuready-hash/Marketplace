@@ -125,6 +125,8 @@ export async function getListing(id: number) {
       albumId: listings.albumId,
       groupHangul: groups.hangul,
       sellerVerified: users.stripeOnboarded,
+      sellerAvatar: users.avatar,
+      sellerShopName: users.shopName,
       sellerSince: users.createdAt,
     })
     .from(listings)

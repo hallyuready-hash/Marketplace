@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { notifications } from "@/lib/schema";
 import { UNIVERSES } from "@/lib/constants";
 import Logo from "./Logo";
+import Avatar from "./Avatar";
 
 export default async function Header() {
   const user = await currentUser();
@@ -62,10 +63,17 @@ export default async function Header() {
               <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
               <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
             </IconLink>
-            <IconLink href={user ? "/compte" : "/connexion"} label={user ? "Compte" : "Connexion"}>
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
-            </IconLink>
+            {user ? (
+              <Link href="/compte" className="flex flex-col items-center gap-0.5 text-[11px] font-semibold text-ink/80 hover:text-ink" aria-label="Mon espace">
+                <Avatar src={user.avatar} name={user.pseudo} size={26} />
+                <span className="hidden max-w-[80px] truncate md:block">@{user.pseudo}</span>
+              </Link>
+            ) : (
+              <IconLink href="/connexion" label="Connexion">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
+              </IconLink>
+            )}
             <Link href="/vendre" className="hidden items-center gap-1.5 rounded-[10px] bg-seal px-5 py-3 text-[15px] font-bold text-white hover:brightness-95 sm:inline-flex">
               <span className="text-[19px] leading-none">+</span> Vendre
             </Link>

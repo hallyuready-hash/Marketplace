@@ -18,6 +18,11 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   isAdult: boolean("is_adult").notNull().default(false),
   bio: text("bio"),
+  // Boutique personnalisée
+  shopName: text("shop_name"),
+  avatar: text("avatar"),
+  banner: text("banner"),
+  accent: text("accent"),
   stripeAccountId: text("stripe_account_id"),
   stripeOnboarded: boolean("stripe_onboarded").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -298,4 +303,13 @@ export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/** Images envoyées quand Vercel Blob n'est pas configuré (servies par /api/media/[id]) */
+export const uploads = pgTable("uploads", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  mime: text("mime").notNull(),
+  data: text("data").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
