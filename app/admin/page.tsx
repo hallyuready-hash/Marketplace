@@ -10,7 +10,8 @@ export const metadata = { title: "Tableau de bord" };
 
 export default async function AdminHome() {
   const since = new Date(Date.now() - 7 * 86400000);
-  const [[u], [u7], [l], [l7], [o], [vol], [t], [r], latest, lastOrders] = await Promise.all([
+  const since14 = new Date(Date.now() - 14 * 86400000);
+  const [[u], [u7], [l], [l7], [o], [vol], [t], [r], latest, lastOrders, [fees], daily] = await Promise.all([
     db.select({ n: count() }).from(users),
     db.select({ n: count() }).from(users).where(gte(users.createdAt, since)),
     db.select({ n: count() }).from(listings).where(eq(listings.status, "active")),
@@ -31,7 +32,19 @@ export default async function AdminHome() {
       .innerJoin(listings, eq(listings.id, orders.listingId))
       .orderBy(desc(orders.createdAt))
       .limit(6),
+    db.select({ v: sum(orders.feeCents) }).from(orders).where(sql`${orders.status} in ('paid','shipped','delivered')`),
+    db
+      .select({ d: sql<string>`to_char(${listings.createdAt}, 'YYYY-MM-DD')`, n: count() })
+      .from(listings)
+      .where(gte(listings.createdAt, since14))
+      .groupBy(sql`1`),
   ]);
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date(Date.now() - (13 - i) * 86400000);
+    const key = d.toISOString().slice(0, 10);
+    return { key, label: d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }), n: daily.find((x) => x.d === key)?.n ?? 0 };
+  });
+  const maxDay = Math.max(...days.map((d) => d.n), 1);
 
   return (
     <div className="space-y-8">
@@ -46,6 +59,27 @@ export default async function AdminHome() {
         <Kpi label="Annonces en ligne" value={l.n} hint={`+${l7.n} cette semaine`} />
         <Kpi label="Commandes" value={o.n} hint={`Volume ${euros(Number(vol.v ?? 0))}`} />
         <Kpi label="Échanges terminés" value={t.n} hint={`${r.n} recherches ouvertes`} />
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Card>
+          <h2 className="text-[17px] font-bold">Nouvelles annonces · 14 derniers jours</h2>
+          <div className="mt-5 flex h-36 items-end gap-1.5">
+            {days.map((d) => (
+              <div key={d.key} className="flex flex-1 flex-col items-center gap-1">
+                <span className="text-[10px] text-stone">{d.n || ""}</span>
+                <div className={`w-full rounded-t-[3px] ${d.n ? "bg-seal" : "bg-muted"}`} style={{ height: `${Math.max(3, (d.n / maxDay) * 100)}px` }} />
+                <span className="hidden text-[9px] text-stone sm:block">{d.label}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card>
+          <h2 className="text-[17px] font-bold">Revenus de la plateforme</h2>
+          <p className="mt-3 text-[34px] font-extrabold leading-none tracking-[-0.04em]">{euros(Number(fees.v ?? 0))}</p>
+          <p className="mt-1 text-[13px] text-stone">Protection acheteur encaissée (commandes payées)</p>
+          <p className="mt-4 text-[13px] text-stone">Volume vendu : <strong className="text-ink">{euros(Number(vol.v ?? 0))}</strong></p>
+        </Card>
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 2xl:grid-cols-2">

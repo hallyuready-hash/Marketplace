@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { requireUser } from "@/lib/auth";
 import { getCatalog } from "@/lib/queries";
 import { createListing } from "@/app/actions";
-import ListingForm from "@/components/ListingForm";
+import SellWizard from "@/components/SellWizard";
 import Flash from "@/components/Flash";
 
 export const dynamic = "force-dynamic";
@@ -16,18 +16,24 @@ export default async function SellPage({ searchParams }: { searchParams: SP }) {
   const catalog = await getCatalog();
   return (
     <div className="mx-auto max-w-2xl">
-      <h1 className="stamp text-[26px]">Glisse une carte</h1>
-      <p className="mb-6 mt-1 text-sm text-stone">Les fans qui l&apos;ont dans leur wishlist seront prévenus dès la publication.</p>
+      <p className="text-[13px] font-bold text-seal">0 % de commission · 2 minutes</p>
+      <h1 className="text-[30px] font-extrabold tracking-[-0.04em]">Mettre un article en vente</h1>
+      <p className="mb-6 mt-1 text-[14px] text-stone">Les fans qui l&apos;ont dans leur wishlist ou dans leurs recherches sont prévenus dès la publication.</p>
       <Flash erreur={sp.erreur} />
       {sp.demande && (
         <p className="mb-5 rounded-[10px] bg-muted px-4 py-3 text-[14px] font-semibold">
           Cette annonce sera proposée directement au fan qui la cherche.
         </p>
       )}
-      <ListingForm
+      <SellWizard
         catalog={catalog}
         action={createListing}
         uploads={!!process.env.BLOB_READ_WRITE_TOKEN}
+        fees={{
+          pct: parseFloat(process.env.BUYER_FEE_PERCENT || "5"),
+          fixed: parseInt(process.env.BUYER_FEE_FIXED_CENTS || "70", 10),
+          shipping: parseInt(process.env.SHIPPING_CENTS || "450", 10),
+        }}
         prefill={{
           demande: sp.demande,
           universe: sp.universe,

@@ -124,6 +124,8 @@ export async function getListing(id: number) {
       memberId: listings.memberId,
       albumId: listings.albumId,
       groupHangul: groups.hangul,
+      sellerVerified: users.stripeOnboarded,
+      sellerSince: users.createdAt,
     })
     .from(listings)
     .innerJoin(users, eq(users.id, listings.sellerId))

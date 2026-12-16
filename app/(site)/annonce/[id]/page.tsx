@@ -62,6 +62,11 @@ export default async function ListingPage({ params, searchParams }: { params: P;
         </div>
       )}
       <Flash erreur={sp.erreur} ok={sp.ok} />
+      <nav className="mb-4 flex flex-wrap gap-1 text-[13px] text-stone">
+        <Link href="/" className="hover:text-ink">Accueil</Link> /
+        {l.subcategory === "Photocards" ? <Link href="/photocards" className="hover:text-ink">Photocards</Link> : <Link href={`/u/${l.universe}`} className="hover:text-ink">{l.subcategory}</Link>}
+        {l.groupSlug && <> / <Link href={`/groupe/${l.groupSlug}`} className="hover:text-ink">{l.groupName}</Link></>}
+      </nav>
 
       <div className="grid gap-8 md:grid-cols-[minmax(0,420px)_1fr]">
         {/* Visuels */}
@@ -159,9 +164,11 @@ export default async function ListingPage({ params, searchParams }: { params: P;
             {canBuy && !stripeEnabled() && (
               <p className="mt-2 text-[11px] text-stone">Mode démo : aucun paiement réel n&apos;est effectué.</p>
             )}
-            <p className="mt-3 text-xs text-ink/70">
-              Ton argent reste bloqué jusqu&apos;à ce que tu confirmes avoir reçu l&apos;article.
-            </p>
+            <ul className="mt-4 space-y-1.5 border-t border-line pt-3 text-[13px]">
+              <li>✓ Argent bloqué jusqu&apos;à ta confirmation de réception</li>
+              <li>✓ Envoi suivi, numéro communiqué par le vendeur</li>
+              <li>✓ Support en cas de problème avant confirmation</li>
+            </ul>
           </div>
 
           <dl className="mt-5 grid grid-cols-2 gap-2 text-sm">
@@ -175,6 +182,8 @@ export default async function ListingPage({ params, searchParams }: { params: P;
             <span>
               <span className="block text-[12px] font-bold text-stone">Vendeur</span>
               <span className="font-extrabold">@{l.sellerPseudo}</span>
+              {l.sellerVerified && <span className="ml-2 rounded-[4px] bg-jade/10 px-1.5 py-0.5 text-[11px] font-bold text-jade">Identité vérifiée</span>}
+              <span className="block text-[12px] text-stone">Membre {timeAgo(l.sellerSince)}</span>
             </span>
             <span className="text-sm">
               {rating.n ? `★ ${Number(rating.avg).toFixed(1)} (${rating.n})` : "Nouveau"}

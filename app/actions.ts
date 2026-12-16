@@ -91,7 +91,7 @@ export async function updateProfile(fd: FormData) {
   const u = await requireUser("/compte");
   await db.update(users).set({ bio: s(fd, "bio").slice(0, 280) || null }).where(eq(users.id, u.id));
   revalidatePath("/compte");
-  redirect("/compte?ok=profil");
+  redirect("/compte/profil?ok=profil");
 }
 
 /* ───────────────────────── Annonces ───────────────────────── */
@@ -210,7 +210,7 @@ export async function removeListing(fd: FormData) {
     .set({ status: "removed" })
     .where(and(eq(listings.id, id), eq(listings.sellerId, u.id), eq(listings.status, "active")));
   revalidatePath("/compte");
-  redirect("/compte?ok=retiree");
+  redirect("/compte/annonces?ok=retiree");
 }
 
 /* ───────────────────────── Wishlist, suivis, binder ───────────────────────── */
@@ -587,7 +587,7 @@ export async function leaveReview(fd: FormData) {
 
 export async function startStripeOnboarding() {
   const u = await requireUser("/compte");
-  if (!stripeEnabled()) back("/compte", "Stripe n'est pas encore configuré (mode démo).");
+  if (!stripeEnabled()) back("/compte/paiements", "Stripe n'est pas encore configuré (mode démo).");
   let accountId = u.stripeAccountId;
   if (!accountId) {
     const acct = await stripe().accounts.create({
@@ -605,8 +605,8 @@ export async function startStripeOnboarding() {
   const link = await stripe().accountLinks.create({
     account: accountId,
     type: "account_onboarding",
-    refresh_url: `${base}/compte?stripe=relance`,
-    return_url: `${base}/compte?stripe=retour`,
+    refresh_url: `${base}/compte/paiements?stripe=relance`,
+    return_url: `${base}/compte/paiements?stripe=retour`,
   });
   redirect(link.url);
 }
@@ -890,4 +890,30 @@ export async function adminCloseRequest(fd: FormData) {
   await db.update(requests).set({ status: "closed" }).where(eq(requests.id, id));
   revalidatePath("/admin/recherches");
   revalidatePath("/je-cherche");
+}
+
+/* ───────────────────────── Espace vendeur ───────────────────────── */
+
+export async function updateListingPrice(fd: FormData) {
+  const u = await requireUser("/compte/annonces");
+  const id = n(fd, "id");
+  const price = Math.round(parseFloat(s(fd, "price").replace(",", ".")) * 100);
+  if (!id || !Number.isFinite(price) || price < 100 || price > 500000) back("/compte/annonces", "Prix entre 1 € et 5 000 €.");
+  const old = await db.query.listings.findFirst({ where: and(eq(listings.id, id!), eq(listings.sellerId, u.id)) });
+  const [l] = await db
+    .update(listings)
+    .set({ priceCents: price })
+    .where(and(eq(listings.id, id!), eq(listings.sellerId, u.id), eq(listings.status, "active"), ne(listings.mode, "echange")))
+    .returning();
+  // Baisse de prix : les fans intéressés sont prévenus
+  if (l && old?.priceCents && price < old.priceCents) await notifyNewListing(l, `${l.title} · prix en baisse`);
+  revalidatePath("/compte/annonces");
+  redirect("/compte/annonces?ok=prix");
+}
+
+export async function openStripeDashboard() {
+  const u = await requireUser("/compte/paiements");
+  if (!stripeEnabled() || !u.stripeAccountId) back("/compte/paiements", "Active d'abord tes paiements.");
+  const link = await stripe().accounts.createLoginLink(u.stripeAccountId!);
+  redirect(link.url);
 }

@@ -2,10 +2,13 @@
 import Link from "next/link";
 import type { CardListing } from "@/lib/queries";
 import { euros } from "@/lib/format";
+import { cityBySlug } from "@/lib/constants";
 
 export default function ListingCard({ l }: { l: CardListing }) {
   const isPC = l.subcategory === "Photocards";
   const img = l.images?.[0];
+  const isNew = Date.now() - new Date(l.createdAt).getTime() < 48 * 3600 * 1000;
+  const city = l.city ? cityBySlug(l.city)?.name : null;
   return (
     <Link href={`/annonce/${l.id}`} className="group block">
       <div className={`relative ${isPC ? "toploader" : "overflow-hidden rounded-[8px] bg-muted"}`}>
@@ -16,11 +19,14 @@ export default function ListingCard({ l }: { l: CardListing }) {
             <Placeholder l={l} />
           )}
         </div>
-        {l.mode !== "vente" && (
-          <span className="absolute left-2 top-2 rounded-[4px] bg-white/95 px-1.5 py-0.5 text-[11px] font-bold text-jade">
-            {l.mode === "echange" ? "Échange" : "Vente · échange"}
-          </span>
-        )}
+        <span className="absolute left-2 top-2 flex flex-col items-start gap-1">
+          {isNew && <span className="rounded-[4px] bg-seal px-1.5 py-0.5 text-[10px] font-bold text-white">Nouveau</span>}
+          {l.mode !== "vente" && (
+            <span className="rounded-[4px] bg-white/95 px-1.5 py-0.5 text-[11px] font-bold text-jade">
+              {l.mode === "echange" ? "Échange" : "Vente · échange"}
+            </span>
+          )}
+        </span>
       </div>
       <div className="mt-2">
         <p className="flex items-center gap-1 text-[13px] font-bold">
@@ -31,7 +37,7 @@ export default function ListingCard({ l }: { l: CardListing }) {
         <p className="mt-1 text-[15px] font-bold">
           {l.priceCents != null ? euros(l.priceCents) : <span className="text-jade">À échanger</span>}
         </p>
-        <p className="text-[11px] text-stone">{[l.version, l.condition].filter(Boolean).join(" · ")}</p>
+        <p className="truncate text-[11px] text-stone">{[l.version, l.condition, city].filter(Boolean).join(" · ")}</p>
       </div>
     </Link>
   );
