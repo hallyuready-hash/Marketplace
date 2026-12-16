@@ -1,0 +1,893 @@
+"use server";
+
+import bcrypt from "bcryptjs";
+import { and, eq, inArray, ne } from "drizzle-orm";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { put } from "@vercel/blob";
+import { db } from "@/lib/db";
+import {
+  albums,
+  collection,
+  follows,
+  groups,
+  listings,
+  members,
+  notifications,
+  orders,
+  requestOffers,
+  requests,
+  settings,
+  reviews,
+  trades,
+  users,
+  wishes,
+} from "@/lib/schema";
+import { createSession, destroySession, isAdmin, requireUser } from "@/lib/auth";
+import { CONDITIONS, FAN_SUBCATEGORIES, cityBySlug, universeBySlug, VERSIONS } from "@/lib/constants";
+import { buyerFeeCents, shippingCents, siteUrl } from "@/lib/format";
+import { notify, notifyNewListing } from "@/lib/notify";
+import { stripe, stripeEnabled } from "@/lib/stripe";
+import { IMAGE_SLOTS, TEXT_SLOTS } from "@/lib/settings";
+
+const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+const n = (fd: FormData, k: string) => {
+  const v = parseInt(s(fd, k), 10);
+  return Number.isFinite(v) && v > 0 ? v : null;
+};
+const back = (path: string, msg: string): never =>
+  redirect(`${path}${path.includes("?") ? "&" : "?"}erreur=${encodeURIComponent(msg)}`);
+
+/* ───────────────────────── Comptes ───────────────────────── */
+
+export async function signup(fd: FormData) {
+  const email = s(fd, "email").toLowerCase();
+  const pseudo = s(fd, "pseudo");
+  const password = s(fd, "password");
+  const suite = s(fd, "suite") || "/";
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) back("/inscription", "Adresse e-mail invalide.");
+  if (!/^[a-zA-Z0-9_.-]{3,20}$/.test(pseudo))
+    back("/inscription", "Pseudo : 3 à 20 caractères (lettres, chiffres, _ . -).");
+  if (password.length < 8) back("/inscription", "Mot de passe : 8 caractères minimum.");
+  if (fd.get("adulte") !== "on")
+    back("/inscription", "Il faut avoir 18 ans ou plus pour acheter, vendre ou échanger.");
+  if (fd.get("cgu") !== "on") back("/inscription", "Merci d'accepter les conditions d'utilisation.");
+
+  const taken = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (taken.length) back("/inscription", "Un compte existe déjà avec cet e-mail.");
+  const pseudoTaken = await db.select({ id: users.id }).from(users).where(eq(users.pseudo, pseudo)).limit(1);
+  if (pseudoTaken.length) back("/inscription", "Ce pseudo est déjà pris.");
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  const [u] = await db
+    .insert(users)
+    .values({ email, pseudo, passwordHash, isAdult: true })
+    .returning({ id: users.id });
+  await createSession(u.id);
+  redirect(suite.startsWith("/") ? suite : "/");
+}
+
+export async function login(fd: FormData) {
+  const email = s(fd, "email").toLowerCase();
+  const password = s(fd, "password");
+  const suite = s(fd, "suite") || "/";
+  const u = await db.query.users.findFirst({ where: eq(users.email, email) });
+  if (!u || !(await bcrypt.compare(password, u.passwordHash)))
+    back(`/connexion?suite=${encodeURIComponent(suite)}`, "E-mail ou mot de passe incorrect.");
+  await createSession(u!.id);
+  redirect(suite.startsWith("/") ? suite : "/");
+}
+
+export async function logout() {
+  await destroySession();
+  redirect("/");
+}
+
+export async function updateProfile(fd: FormData) {
+  const u = await requireUser("/compte");
+  await db.update(users).set({ bio: s(fd, "bio").slice(0, 280) || null }).where(eq(users.id, u.id));
+  revalidatePath("/compte");
+  redirect("/compte?ok=profil");
+}
+
+/* ───────────────────────── Annonces ───────────────────────── */
+
+async function uploadImages(fd: FormData): Promise<string[]> {
+  const out: string[] = [];
+  const files = fd.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0);
+  if (files.length && process.env.BLOB_READ_WRITE_TOKEN) {
+    for (const f of files.slice(0, 4)) {
+      if (!f.type.startsWith("image/")) continue;
+      if (f.size > 8 * 1024 * 1024) continue;
+      const blob = await put(`annonces/${Date.now()}-${f.name.replace(/[^a-zA-Z0-9.]/g, "")}`, f, {
+        access: "public",
+        addRandomSuffix: true,
+      });
+      out.push(blob.url);
+    }
+  }
+  const urls = s(fd, "photo_urls")
+    .split(/\s+/)
+    .filter((x) => /^https:\/\/\S+$/.test(x));
+  return [...out, ...urls].slice(0, 4);
+}
+
+export async function createListing(fd: FormData) {
+  const u = await requireUser("/vendre");
+  const universe = s(fd, "universe");
+  const subcategory = s(fd, "subcategory");
+  const uni = universeBySlug(universe);
+  if (!uni || !uni.subcategories.includes(subcategory)) back("/vendre", "Choisis un univers et une catégorie.");
+
+  const isFan = universe === "kpop" && FAN_SUBCATEGORIES.includes(subcategory);
+  let groupId = n(fd, "groupId");
+  let memberId = n(fd, "memberId");
+  let albumId = n(fd, "albumId");
+  const version = s(fd, "version");
+  if (isFan && !groupId) back("/vendre", "Indique le groupe.");
+  if (!isFan) {
+    groupId = groupId ?? null;
+  }
+  if (memberId && groupId) {
+    const m = await db.query.members.findFirst({ where: and(eq(members.id, memberId), eq(members.groupId, groupId)) });
+    if (!m) memberId = null;
+  }
+  if (albumId && groupId) {
+    const a = await db.query.albums.findFirst({ where: and(eq(albums.id, albumId), eq(albums.groupId, groupId)) });
+    if (!a) albumId = null;
+  }
+
+  const condition = s(fd, "condition");
+  if (!CONDITIONS.includes(condition)) back("/vendre", "Indique l'état de l'article.");
+  if (universe === "beaute" && condition !== "Neuf / scellé")
+    back("/vendre", "K-beauty : seuls les produits neufs et scellés sont acceptés.");
+
+  const mode = ["vente", "echange", "both"].includes(s(fd, "mode")) ? s(fd, "mode") : "vente";
+  const priceRaw = s(fd, "price").replace(",", ".");
+  const price = Math.round(parseFloat(priceRaw) * 100);
+  let priceCents: number | null = null;
+  if (mode !== "echange") {
+    if (!Number.isFinite(price) || price < 100) back("/vendre", "Prix minimum : 1 €.");
+    if (price > 500000) back("/vendre", "Prix maximum : 5 000 €.");
+    priceCents = price;
+  }
+
+  let title = s(fd, "title").slice(0, 90);
+  if (!title) {
+    const [g, m, a] = await Promise.all([
+      groupId ? db.query.groups.findFirst({ where: eq(groups.id, groupId) }) : null,
+      memberId ? db.query.members.findFirst({ where: eq(members.id, memberId) }) : null,
+      albumId ? db.query.albums.findFirst({ where: eq(albums.id, albumId) }) : null,
+    ]);
+    title = [subcategory === "Photocards" ? "PC" : subcategory, m?.name ?? g?.name, a?.title]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  const images = await uploadImages(fd);
+  const [l] = await db
+    .insert(listings)
+    .values({
+      sellerId: u.id,
+      title,
+      description: s(fd, "description").slice(0, 2000) || null,
+      universe,
+      subcategory,
+      groupId,
+      memberId: groupId ? memberId : null,
+      albumId: groupId ? albumId : null,
+      version: VERSIONS.includes(version) ? version : null,
+      condition,
+      official: universe === "creations" ? false : fd.get("official") !== "off",
+      mode,
+      priceCents,
+      images,
+      city: cityBySlug(s(fd, "city")) ? s(fd, "city") : null,
+    })
+    .returning();
+  await notifyNewListing(l, title);
+  // Annonce créée en réponse à une recherche « Je cherche » : on la propose directement
+  const demande = n(fd, "demande");
+  if (demande) {
+    await makeOffer(u.id, u.pseudo, demande, l.id, null);
+    revalidatePath("/");
+    redirect(`/je-cherche/${demande}?ok=offre`);
+  }
+  revalidatePath("/");
+  redirect(`/annonce/${l.id}?nouvelle=1`);
+}
+
+export async function removeListing(fd: FormData) {
+  const u = await requireUser();
+  const id = n(fd, "id");
+  if (!id) return;
+  await db
+    .update(listings)
+    .set({ status: "removed" })
+    .where(and(eq(listings.id, id), eq(listings.sellerId, u.id), eq(listings.status, "active")));
+  revalidatePath("/compte");
+  redirect("/compte?ok=retiree");
+}
+
+/* ───────────────────────── Wishlist, suivis, binder ───────────────────────── */
+
+export async function addWish(fd: FormData) {
+  const u = await requireUser("/wishlist");
+  const groupId = n(fd, "groupId");
+  const back_ = s(fd, "retour") || "/wishlist";
+  if (!groupId) back(back_, "Choisis au moins un groupe.");
+  const memberId = n(fd, "memberId");
+  const albumId = n(fd, "albumId");
+  const version = s(fd, "version");
+  await db.insert(wishes).values({
+    userId: u.id,
+    groupId: groupId!,
+    memberId,
+    albumId,
+    version: VERSIONS.includes(version) ? version : null,
+  });
+  revalidatePath("/wishlist");
+  redirect(`${back_}${back_.includes("?") ? "&" : "?"}ok=wish`);
+}
+
+export async function removeWish(fd: FormData) {
+  const u = await requireUser();
+  const id = n(fd, "id");
+  if (id) await db.delete(wishes).where(and(eq(wishes.id, id), eq(wishes.userId, u.id)));
+  revalidatePath("/wishlist");
+}
+
+export async function toggleFollow(fd: FormData) {
+  const groupId = n(fd, "groupId");
+  const slug = s(fd, "slug");
+  const u = await requireUser(`/groupe/${slug}`);
+  if (!groupId) return;
+  const existing = await db
+    .select()
+    .from(follows)
+    .where(and(eq(follows.userId, u.id), eq(follows.groupId, groupId)));
+  if (existing.length) {
+    await db.delete(follows).where(and(eq(follows.userId, u.id), eq(follows.groupId, groupId)));
+  } else {
+    await db.insert(follows).values({ userId: u.id, groupId });
+  }
+  revalidatePath(`/groupe/${slug}`);
+}
+
+export async function addToCollection(fd: FormData) {
+  const u = await requireUser("/binder");
+  const groupId = n(fd, "groupId");
+  if (!groupId) back("/binder", "Choisis un groupe.");
+  const version = s(fd, "version");
+  await db.insert(collection).values({
+    userId: u.id,
+    groupId: groupId!,
+    memberId: n(fd, "memberId"),
+    albumId: n(fd, "albumId"),
+    version: VERSIONS.includes(version) ? version : null,
+    source: "manuel",
+  });
+  revalidatePath("/binder");
+  redirect(`/binder?groupe=${groupId}&ok=1`);
+}
+
+export async function removeFromCollection(fd: FormData) {
+  const u = await requireUser();
+  const id = n(fd, "id");
+  if (id) await db.delete(collection).where(and(eq(collection.id, id), eq(collection.userId, u.id)));
+  revalidatePath("/binder");
+}
+
+async function addListingToCollection(userId: number, listingId: number, source: "achat" | "echange") {
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, listingId) });
+  if (!l?.groupId) return;
+  await db.insert(collection).values({
+    userId,
+    groupId: l.groupId,
+    memberId: l.memberId,
+    albumId: l.albumId,
+    version: l.version,
+    source,
+  });
+}
+
+export async function markNotificationsRead() {
+  const u = await requireUser();
+  await db.update(notifications).set({ read: true }).where(eq(notifications.userId, u.id));
+  revalidatePath("/notifications");
+}
+
+/* ───────────────────────── Achat (séquestre) ───────────────────────── */
+
+export async function buy(fd: FormData) {
+  const id = n(fd, "listingId");
+  const u = await requireUser(`/annonce/${id}`);
+  if (!id) return;
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, id) });
+  const path = `/annonce/${id}`;
+  if (!l || l.status !== "active") back(path, "Cette annonce n'est plus disponible.");
+  if (l!.mode === "echange" || !l!.priceCents) back(path, "Cette annonce est en échange uniquement.");
+  if (l!.sellerId === u.id) back(path, "Tu ne peux pas acheter ta propre annonce.");
+  if (!u.isAdult) back(path, "Achat réservé aux 18 ans et plus.");
+
+  const seller = await db.query.users.findFirst({ where: eq(users.id, l!.sellerId) });
+  const live = stripeEnabled();
+  if (live && !seller?.stripeOnboarded)
+    back(path, "Le vendeur n'a pas encore activé ses paiements. Réessaie un peu plus tard.");
+
+  // Réservation immédiate pour éviter un double achat
+  const reserved = await db
+    .update(listings)
+    .set({ status: "reserved" })
+    .where(and(eq(listings.id, id), eq(listings.status, "active")))
+    .returning({ id: listings.id });
+  if (!reserved.length) back(path, "Quelqu'un vient de l'acheter juste avant toi.");
+
+  const itemCents = l!.priceCents!;
+  const feeCents = buyerFeeCents(itemCents);
+  const ship = shippingCents();
+  const [o] = await db
+    .insert(orders)
+    .values({
+      listingId: id,
+      buyerId: u.id,
+      sellerId: l!.sellerId,
+      itemCents,
+      feeCents,
+      shippingCents: ship,
+      status: live ? "pending" : "paid",
+      demo: !live,
+    })
+    .returning();
+
+  if (!live) {
+    await db.update(listings).set({ status: "sold" }).where(eq(listings.id, id));
+    await notify(l!.sellerId, "vente", "Vendu ! (mode démo)", l!.title, "/commandes?vue=ventes");
+    redirect("/commandes?ok=paye");
+  }
+
+  const base = siteUrl();
+  const session = await stripe().checkout.sessions.create({
+    mode: "payment",
+    customer_email: u.email,
+    locale: "fr",
+    line_items: [
+      {
+        quantity: 1,
+        price_data: { currency: "eur", unit_amount: itemCents, product_data: { name: l!.title } },
+      },
+      {
+        quantity: 1,
+        price_data: {
+          currency: "eur",
+          unit_amount: feeCents,
+          product_data: { name: "Protection acheteur Hallyu Ready" },
+        },
+      },
+      {
+        quantity: 1,
+        price_data: { currency: "eur", unit_amount: ship, product_data: { name: "Envoi suivi" } },
+      },
+    ],
+    payment_intent_data: {
+      transfer_group: `order_${o.id}`,
+      metadata: { orderId: String(o.id) },
+    },
+    metadata: { orderId: String(o.id) },
+    expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
+    success_url: `${base}/commandes?ok=paye`,
+    cancel_url: `${base}/api/commande/annuler?id=${o.id}`,
+  });
+  await db.update(orders).set({ stripeSessionId: session.id }).where(eq(orders.id, o.id));
+  redirect(session.url!);
+}
+
+export async function markShipped(fd: FormData) {
+  const u = await requireUser("/commandes");
+  const id = n(fd, "orderId");
+  const tracking = s(fd, "tracking").slice(0, 80);
+  if (!id || !tracking) back("/commandes?vue=ventes", "Indique le numéro de suivi.");
+  const [o] = await db
+    .update(orders)
+    .set({ status: "shipped", tracking })
+    .where(and(eq(orders.id, id!), eq(orders.sellerId, u.id), eq(orders.status, "paid")))
+    .returning();
+  if (o) await notify(o.buyerId, "envoi", "Ton colis est en route", `Suivi : ${tracking}`, "/commandes");
+  revalidatePath("/commandes");
+}
+
+export async function confirmDelivery(fd: FormData) {
+  const u = await requireUser("/commandes");
+  const id = n(fd, "orderId");
+  if (!id) return;
+  const o = await db.query.orders.findFirst({
+    where: and(eq(orders.id, id), eq(orders.buyerId, u.id)),
+  });
+  if (!o || o.status !== "shipped") back("/commandes", "Cette commande ne peut pas être confirmée.");
+
+  let transferId: string | null = null;
+  if (!o!.demo && stripeEnabled()) {
+    const seller = await db.query.users.findFirst({ where: eq(users.id, o!.sellerId) });
+    if (!seller?.stripeAccountId) back("/commandes", "Compte vendeur introuvable, contacte le support.");
+    const t = await stripe().transfers.create({
+      amount: o!.itemCents + o!.shippingCents,
+      currency: "eur",
+      destination: seller!.stripeAccountId!,
+      transfer_group: `order_${o!.id}`,
+      ...(o!.chargeId ? { source_transaction: o!.chargeId } : {}),
+    });
+    transferId = t.id;
+  }
+  await db.update(orders).set({ status: "delivered", transferId }).where(eq(orders.id, o!.id));
+  await addListingToCollection(u.id, o!.listingId, "achat");
+  await notify(o!.sellerId, "paiement", "Réception confirmée : ton argent est versé", undefined, "/commandes?vue=ventes");
+  revalidatePath("/commandes");
+  redirect("/commandes?ok=recu");
+}
+
+/* ───────────────────────── Échanges sécurisés ───────────────────────── */
+
+export async function proposeTrade(fd: FormData) {
+  const targetId = n(fd, "targetId");
+  const u = await requireUser(`/echanges/proposer/${targetId}`);
+  const path = `/echanges/proposer/${targetId}`;
+  if (!targetId) return;
+  const target = await db.query.listings.findFirst({ where: eq(listings.id, targetId) });
+  if (!target || target.status !== "active" || target.mode === "vente")
+    back(path, "Cette annonce n'accepte pas d'échange.");
+  if (target!.sellerId === u.id) back(path, "C'est ta propre annonce.");
+  const offered = fd
+    .getAll("offered")
+    .map((x) => parseInt(String(x), 10))
+    .filter((x) => x > 0)
+    .slice(0, 5);
+  if (!offered.length) back(path, "Choisis au moins une de tes annonces à proposer.");
+  const mine = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .where(and(inArray(listings.id, offered), eq(listings.sellerId, u.id), eq(listings.status, "active")));
+  if (mine.length !== offered.length) back(path, "Une des annonces proposées n'est plus disponible.");
+
+  const [t] = await db
+    .insert(trades)
+    .values({
+      proposerId: u.id,
+      receiverId: target!.sellerId,
+      targetListingId: targetId,
+      offeredListingIds: offered,
+      message: s(fd, "message").slice(0, 500) || null,
+    })
+    .returning();
+  await notify(target!.sellerId, "echange", `${u.pseudo} te propose un échange`, target!.title, `/echanges#t${t.id}`);
+  redirect("/echanges?ok=propose");
+}
+
+export async function respondTrade(fd: FormData) {
+  const u = await requireUser("/echanges");
+  const id = n(fd, "tradeId");
+  const accept = s(fd, "reponse") === "accepter";
+  if (!id) return;
+  const t = await db.query.trades.findFirst({
+    where: and(eq(trades.id, id), eq(trades.receiverId, u.id), eq(trades.status, "proposed")),
+  });
+  if (!t) back("/echanges", "Proposition introuvable.");
+  if (!accept) {
+    await db.update(trades).set({ status: "refused" }).where(eq(trades.id, id));
+    await notify(t!.proposerId, "echange", "Ta proposition d'échange a été refusée", undefined, "/echanges");
+    revalidatePath("/echanges");
+    return;
+  }
+  const ids = [t!.targetListingId, ...t!.offeredListingIds];
+  const avail = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .where(and(inArray(listings.id, ids), eq(listings.status, "active")));
+  if (avail.length !== ids.length) back("/echanges", "Une des cartes n'est plus disponible.");
+  await db.update(listings).set({ status: "reserved" }).where(inArray(listings.id, ids));
+  await db.update(trades).set({ status: "accepted" }).where(eq(trades.id, id));
+  // Les autres propositions sur la même carte tombent
+  const others = await db
+    .update(trades)
+    .set({ status: "refused" })
+    .where(
+      and(eq(trades.targetListingId, t!.targetListingId), eq(trades.status, "proposed"), ne(trades.id, id))
+    )
+    .returning();
+  for (const o of others)
+    await notify(o.proposerId, "echange", "La carte a été échangée avec quelqu'un d'autre", undefined, "/echanges");
+  await notify(t!.proposerId, "echange", "Échange accepté ! Envoie ton colis", "Ajoute ton numéro de suivi.", `/echanges#t${id}`);
+  revalidatePath("/echanges");
+}
+
+export async function cancelTrade(fd: FormData) {
+  const u = await requireUser("/echanges");
+  const id = n(fd, "tradeId");
+  if (!id) return;
+  await db
+    .update(trades)
+    .set({ status: "cancelled" })
+    .where(and(eq(trades.id, id), eq(trades.proposerId, u.id), eq(trades.status, "proposed")));
+  revalidatePath("/echanges");
+}
+
+export async function tradeTracking(fd: FormData) {
+  const u = await requireUser("/echanges");
+  const id = n(fd, "tradeId");
+  const tracking = s(fd, "tracking").slice(0, 80);
+  if (!id || !tracking) back("/echanges", "Indique le numéro de suivi.");
+  const t = await db.query.trades.findFirst({ where: and(eq(trades.id, id!), eq(trades.status, "accepted")) });
+  if (!t) return;
+  if (t.proposerId === u.id) {
+    await db.update(trades).set({ proposerTracking: tracking }).where(eq(trades.id, t.id));
+    await notify(t.receiverId, "echange", "Ton partenaire d'échange a envoyé son colis", `Suivi : ${tracking}`, `/echanges#t${t.id}`);
+  } else if (t.receiverId === u.id) {
+    await db.update(trades).set({ receiverTracking: tracking }).where(eq(trades.id, t.id));
+    await notify(t.proposerId, "echange", "Ton partenaire d'échange a envoyé son colis", `Suivi : ${tracking}`, `/echanges#t${t.id}`);
+  }
+  revalidatePath("/echanges");
+}
+
+export async function tradeReceived(fd: FormData) {
+  const u = await requireUser("/echanges");
+  const id = n(fd, "tradeId");
+  if (!id) return;
+  const t = await db.query.trades.findFirst({ where: and(eq(trades.id, id), eq(trades.status, "accepted")) });
+  if (!t) return;
+  const isProposer = t.proposerId === u.id;
+  const isReceiver = t.receiverId === u.id;
+  if (!isProposer && !isReceiver) return;
+  const patch = isProposer ? { proposerReceived: true } : { receiverReceived: true };
+  const [nt] = await db.update(trades).set(patch).where(eq(trades.id, id)).returning();
+  if (nt.proposerReceived && nt.receiverReceived) {
+    await db.update(trades).set({ status: "completed" }).where(eq(trades.id, id));
+    await db
+      .update(listings)
+      .set({ status: "traded" })
+      .where(inArray(listings.id, [nt.targetListingId, ...nt.offeredListingIds]));
+    await addListingToCollection(nt.proposerId, nt.targetListingId, "echange");
+    for (const lid of nt.offeredListingIds) await addListingToCollection(nt.receiverId, lid, "echange");
+    for (const uid of [nt.proposerId, nt.receiverId])
+      await notify(uid, "echange", "Échange terminé : les cartes sont dans ton binder", undefined, "/binder");
+  }
+  revalidatePath("/echanges");
+}
+
+/* ───────────────────────── Avis ───────────────────────── */
+
+export async function leaveReview(fd: FormData) {
+  const u = await requireUser();
+  const rating = Math.min(5, Math.max(1, n(fd, "rating") ?? 5));
+  const comment = s(fd, "comment").slice(0, 400) || null;
+  const orderId = n(fd, "orderId");
+  const tradeId = n(fd, "tradeId");
+  let targetId: number | null = null;
+  if (orderId) {
+    const o = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
+    if (o && o.status === "delivered" && (o.buyerId === u.id || o.sellerId === u.id))
+      targetId = o.buyerId === u.id ? o.sellerId : o.buyerId;
+  } else if (tradeId) {
+    const t = await db.query.trades.findFirst({ where: eq(trades.id, tradeId) });
+    if (t && t.status === "completed" && (t.proposerId === u.id || t.receiverId === u.id))
+      targetId = t.proposerId === u.id ? t.receiverId : t.proposerId;
+  }
+  if (!targetId) return;
+  await db
+    .insert(reviews)
+    .values({ authorId: u.id, targetId, orderId, tradeId, rating, comment })
+    .onConflictDoNothing();
+  revalidatePath("/commandes");
+  revalidatePath("/echanges");
+}
+
+/* ───────────────────────── Paiements vendeur (Stripe Connect) ───────────────────────── */
+
+export async function startStripeOnboarding() {
+  const u = await requireUser("/compte");
+  if (!stripeEnabled()) back("/compte", "Stripe n'est pas encore configuré (mode démo).");
+  let accountId = u.stripeAccountId;
+  if (!accountId) {
+    const acct = await stripe().accounts.create({
+      type: "express",
+      country: "FR",
+      email: u.email,
+      capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+      business_type: "individual",
+      metadata: { userId: String(u.id) },
+    });
+    accountId = acct.id;
+    await db.update(users).set({ stripeAccountId: accountId }).where(eq(users.id, u.id));
+  }
+  const base = siteUrl();
+  const link = await stripe().accountLinks.create({
+    account: accountId,
+    type: "account_onboarding",
+    refresh_url: `${base}/compte?stripe=relance`,
+    return_url: `${base}/compte?stripe=retour`,
+  });
+  redirect(link.url);
+}
+
+/* ───────────────────────── Admin ───────────────────────── */
+
+async function requireAdmin() {
+  const u = await requireUser("/admin");
+  if (!isAdmin(u)) redirect("/");
+  return u;
+}
+
+export async function adminSetComeback(fd: FormData) {
+  await requireAdmin();
+  const groupId = n(fd, "groupId");
+  const days = n(fd, "days") ?? 0;
+  if (!groupId) return;
+  await db
+    .update(groups)
+    .set({
+      comebackUntil: days ? new Date(Date.now() + days * 86400000) : null,
+      comebackLabel: days ? s(fd, "label").slice(0, 60) || null : null,
+    })
+    .where(eq(groups.id, groupId));
+  revalidatePath("/");
+  revalidatePath("/admin/catalogue");
+}
+
+export async function adminAddAlbum(fd: FormData) {
+  await requireAdmin();
+  const groupId = n(fd, "groupId");
+  const title = s(fd, "title");
+  if (!groupId || !title) back("/admin/catalogue", "Groupe et titre obligatoires.");
+  await db.insert(albums).values({ groupId: groupId!, title, year: n(fd, "year"), sort: 0 });
+  revalidatePath("/admin");
+  redirect("/admin/catalogue?ok=album");
+}
+
+export async function adminAddGroup(fd: FormData) {
+  await requireAdmin();
+  const name = s(fd, "name");
+  if (!name) back("/admin/catalogue", "Nom obligatoire.");
+  const slug = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+  const color = /^#[0-9a-fA-F]{6}$/.test(s(fd, "color")) ? s(fd, "color") : "#111114";
+  const textColor = /^#[0-9a-fA-F]{6}$/.test(s(fd, "textColor")) ? s(fd, "textColor") : "#FFFFFF";
+  const [g] = await db
+    .insert(groups)
+    .values({ slug, name, hangul: s(fd, "hangul") || null, color, textColor })
+    .onConflictDoNothing()
+    .returning();
+  if (!g) back("/admin/catalogue", "Ce groupe existe déjà.");
+  const names = s(fd, "members")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (names.length)
+    await db.insert(members).values(names.map((name, i) => ({ groupId: g!.id, name, sort: i })));
+  revalidatePath("/admin");
+  redirect("/admin/catalogue?ok=groupe");
+}
+
+/* ───────────────────────── Recherche inversée : « Je cherche » ───────────────────────── */
+
+export async function createRequest(fd: FormData) {
+  const u = await requireUser("/je-cherche/nouvelle");
+  const path = "/je-cherche/nouvelle";
+  const universe = s(fd, "universe");
+  const subcategory = s(fd, "subcategory");
+  const uni = universeBySlug(universe);
+  if (!uni || !uni.subcategories.includes(subcategory)) back(path, "Choisis un univers et une catégorie.");
+  const isFan = universe === "kpop" && FAN_SUBCATEGORIES.includes(subcategory);
+  const groupId = n(fd, "groupId");
+  if (isFan && !groupId) back(path, "Indique le groupe.");
+  let memberId = n(fd, "memberId");
+  let albumId = n(fd, "albumId");
+  if (memberId && groupId && !(await db.query.members.findFirst({ where: and(eq(members.id, memberId), eq(members.groupId, groupId)) })))
+    memberId = null;
+  if (albumId && groupId && !(await db.query.albums.findFirst({ where: and(eq(albums.id, albumId), eq(albums.groupId, groupId)) })))
+    albumId = null;
+  const version = s(fd, "version");
+  const mode = ["achat", "echange", "both"].includes(s(fd, "mode")) ? s(fd, "mode") : "achat";
+  const budget = Math.round(parseFloat(s(fd, "budget").replace(",", ".")) * 100);
+  const budgetCents = Number.isFinite(budget) && budget > 0 ? Math.min(budget, 500000) : null;
+
+  let title = s(fd, "title").slice(0, 90);
+  if (!title) {
+    const [g, m, a] = await Promise.all([
+      groupId ? db.query.groups.findFirst({ where: eq(groups.id, groupId) }) : null,
+      memberId ? db.query.members.findFirst({ where: eq(members.id, memberId) }) : null,
+      albumId ? db.query.albums.findFirst({ where: eq(albums.id, albumId) }) : null,
+    ]);
+    title = [subcategory === "Photocards" ? "PC" : subcategory, m?.name ?? g?.name, a?.title, VERSIONS.includes(version) ? version : null]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const [r] = await db
+    .insert(requests)
+    .values({
+      userId: u.id,
+      title,
+      description: s(fd, "description").slice(0, 1000) || null,
+      universe,
+      subcategory,
+      groupId: groupId ?? null,
+      memberId: groupId ? memberId : null,
+      albumId: groupId ? albumId : null,
+      version: VERSIONS.includes(version) ? version : null,
+      mode,
+      budgetCents,
+    })
+    .returning();
+  // Les vendeurs qui ont déjà l'article en ligne sont prévenus
+  if (r.groupId) {
+    const holders = await db
+      .selectDistinct({ sellerId: listings.sellerId })
+      .from(listings)
+      .where(
+        and(
+          eq(listings.status, "active"),
+          eq(listings.groupId, r.groupId),
+          ne(listings.sellerId, u.id),
+          ...(r.memberId ? [eq(listings.memberId, r.memberId)] : []),
+          ...(r.albumId ? [eq(listings.albumId, r.albumId)] : [])
+        )
+      )
+      .limit(50);
+    for (const h of holders)
+      await notify(h.sellerId, "demande", "Un fan cherche un article que tu vends", title, `/je-cherche/${r.id}`);
+  }
+  revalidatePath("/je-cherche");
+  revalidatePath("/");
+  redirect(`/je-cherche/${r.id}?ok=demande`);
+}
+
+export async function closeRequest(fd: FormData) {
+  const u = await requireUser("/je-cherche");
+  const id = n(fd, "requestId");
+  if (!id) return;
+  await db
+    .update(requests)
+    .set({ status: "closed" })
+    .where(and(eq(requests.id, id), eq(requests.userId, u.id), eq(requests.status, "open")));
+  revalidatePath(`/je-cherche/${id}`);
+}
+
+async function makeOffer(sellerId: number, pseudo: string, requestId: number, listingId: number, message: string | null) {
+  const r = await db.query.requests.findFirst({ where: eq(requests.id, requestId) });
+  if (!r || r.status !== "open" || r.userId === sellerId) return false;
+  const l = await db.query.listings.findFirst({
+    where: and(eq(listings.id, listingId), eq(listings.sellerId, sellerId), eq(listings.status, "active")),
+  });
+  if (!l) return false;
+  const inserted = await db
+    .insert(requestOffers)
+    .values({ requestId, sellerId, listingId, message })
+    .onConflictDoNothing()
+    .returning();
+  if (inserted.length)
+    await notify(r.userId, "offre", `@${pseudo} a ce que tu cherches`, `${l.title}${l.priceCents ? ` · ${(l.priceCents / 100).toFixed(2).replace(".", ",")} €` : ""}`, `/je-cherche/${requestId}`);
+  return true;
+}
+
+export async function offerOnRequest(fd: FormData) {
+  const requestId = n(fd, "requestId");
+  const u = await requireUser(`/je-cherche/${requestId}`);
+  const listingId = n(fd, "listingId");
+  if (!requestId || !listingId) back(`/je-cherche/${requestId}`, "Choisis une de tes annonces.");
+  const ok = await makeOffer(u.id, u.pseudo, requestId!, listingId!, s(fd, "message").slice(0, 400) || null);
+  if (!ok) back(`/je-cherche/${requestId}`, "Impossible de proposer cette annonce.");
+  revalidatePath(`/je-cherche/${requestId}`);
+  redirect(`/je-cherche/${requestId}?ok=offre`);
+}
+
+export async function respondOffer(fd: FormData) {
+  const u = await requireUser("/je-cherche");
+  const offerId = n(fd, "offerId");
+  const accept = s(fd, "reponse") === "accepter";
+  if (!offerId) return;
+  const o = await db.query.requestOffers.findFirst({ where: eq(requestOffers.id, offerId) });
+  if (!o || o.status !== "pending") return;
+  const r = await db.query.requests.findFirst({ where: and(eq(requests.id, o.requestId), eq(requests.userId, u.id)) });
+  if (!r) return;
+  await db.update(requestOffers).set({ status: accept ? "accepted" : "declined" }).where(eq(requestOffers.id, offerId));
+  if (accept) {
+    await db.update(requests).set({ status: "fulfilled" }).where(eq(requests.id, r.id));
+    await notify(o.sellerId, "offre", `@${u.pseudo} a retenu ton offre`, "L'achat ou l'échange se fait depuis ton annonce.", `/annonce/${o.listingId}`);
+    redirect(`/annonce/${o.listingId}`);
+  }
+  revalidatePath(`/je-cherche/${r.id}`);
+}
+
+/* ───────────────────────── Admin : apparence (hero, vignettes, photo de fond) ───────────────────────── */
+
+async function saveSetting(key: string, value: string | null) {
+  if (value === null || value === "") {
+    await db.delete(settings).where(eq(settings.key, key));
+  } else {
+    await db
+      .insert(settings)
+      .values({ key, value, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+  }
+}
+
+/** Stocke une image : Vercel Blob si configuré, sinon intégrée en base (petites images uniquement) */
+async function storeImage(f: File): Promise<string> {
+  if (!f.type.startsWith("image/")) throw new Error("Ce fichier n'est pas une image.");
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    if (f.size > 8 * 1024 * 1024) throw new Error("Image trop lourde (8 Mo maximum).");
+    const blob = await put(`site/${Date.now()}-${f.name.replace(/[^a-zA-Z0-9.]/g, "")}`, f, { access: "public", addRandomSuffix: true });
+    return blob.url;
+  }
+  if (f.size > 1.5 * 1024 * 1024)
+    throw new Error("Sans Vercel Blob, l'image doit faire moins de 1,5 Mo. Active Vercel Blob pour des images plus lourdes.");
+  const b64 = Buffer.from(await f.arrayBuffer()).toString("base64");
+  return `data:${f.type};base64,${b64}`;
+}
+
+export async function adminSaveImage(fd: FormData) {
+  await requireAdmin();
+  const key = s(fd, "key");
+  const back_ = "/admin/apparence";
+  if (!IMAGE_SLOTS.some((x) => x.key === key)) return;
+  if (s(fd, "action") === "supprimer") {
+    await saveSetting(key, null);
+  } else {
+    const file = fd.get("photo");
+    const url = s(fd, "url");
+    let value: string | null = null;
+    if (file instanceof File && file.size > 0) {
+      try {
+        value = await storeImage(file);
+      } catch (e) {
+        back(back_, (e as Error).message);
+      }
+    } else if (/^https:\/\/\S+$/.test(url)) {
+      value = url;
+    } else {
+      back(back_, "Choisis une image ou colle un lien https.");
+    }
+    await saveSetting(key, value);
+  }
+  revalidatePath("/");
+  redirect(`${back_}?ok=apparence#${key.replace(/\./g, "-")}`);
+}
+
+export async function adminSaveHeroTexts(fd: FormData) {
+  await requireAdmin();
+  for (const t of TEXT_SLOTS) await saveSetting(t.key, s(fd, t.key).slice(0, 160) || null);
+  const overlay = Math.min(85, Math.max(0, parseInt(s(fd, "hero.overlay") || "40", 10)));
+  await saveSetting("hero.overlay", String(overlay));
+  revalidatePath("/");
+  redirect("/admin/apparence?ok=apparence");
+}
+
+/* ───────────────────────── Admin : modération ───────────────────────── */
+
+export async function adminSetListingStatus(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "id");
+  const status = s(fd, "status");
+  if (!id || !["active", "removed"].includes(status)) return;
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, id) });
+  if (!l || !["active", "removed"].includes(l.status)) return;
+  await db.update(listings).set({ status }).where(eq(listings.id, id));
+  if (status === "removed")
+    await notify(l.sellerId, "moderation", "Une de tes annonces a été retirée par la modération", l.title, "/cgu#interdits");
+  revalidatePath("/admin/annonces");
+  revalidatePath("/");
+}
+
+export async function adminCloseRequest(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "id");
+  if (!id) return;
+  await db.update(requests).set({ status: "closed" }).where(eq(requests.id, id));
+  revalidatePath("/admin/recherches");
+  revalidatePath("/je-cherche");
+}

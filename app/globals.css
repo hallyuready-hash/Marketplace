@@ -1,0 +1,120 @@
+@import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+@import "@fontsource/black-han-sans/400.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    overflow-x: clip;
+    @apply bg-hanji font-body text-[15px] text-ink antialiased;
+    letter-spacing: -0.01em;
+  }
+  ::selection {
+    @apply bg-ink text-white;
+  }
+}
+
+@layer components {
+  /* Titres */
+  .stamp {
+    @apply font-body font-bold leading-tight tracking-[-0.03em];
+  }
+
+  /* Sceau rouge (dojang) : utilisé pour le logo et la marque « 정품 » (authentique) */
+  .dojang {
+    @apply inline-grid shrink-0 place-items-center bg-seal font-hangul leading-none text-white;
+    border-radius: 3px;
+  }
+
+  /* Petit sceau « 정품 » sur les articles officiels */
+  .stamp-badge {
+    @apply inline-flex items-center gap-1 rounded-[3px] bg-seal px-1 py-px font-hangul text-[10px] leading-[14px] text-white;
+  }
+
+  .tag {
+    @apply inline-flex items-center gap-1 rounded-[4px] bg-muted px-2 py-0.5 text-[12px] font-semibold text-ink/80;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] bg-ink px-5 py-3 font-body text-[15px] font-bold text-white transition hover:bg-black active:scale-[0.99] disabled:opacity-40;
+  }
+  .btn-ink {
+    @apply btn;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-[10px] border border-line bg-white px-5 py-3 text-[15px] font-bold text-ink transition hover:border-ink;
+  }
+  .btn-danger {
+    @apply btn bg-alert hover:bg-alert;
+  }
+
+  .field {
+    @apply w-full rounded-[10px] border border-line bg-white px-3.5 py-3 font-body text-[15px] text-ink outline-none placeholder:text-stone/80 focus:border-ink;
+  }
+  select.field {
+    @apply appearance-none bg-no-repeat pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E");
+    background-position: right 0.9rem center;
+  }
+  .label {
+    @apply mb-1.5 block text-[13px] font-semibold text-ink;
+  }
+
+  .panel {
+    @apply rounded-[12px] border border-line bg-white;
+  }
+
+  .metro {
+    @apply grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-bold text-white;
+    background: var(--line, #111);
+  }
+
+  /* Toploader : étui de photocard, sobre */
+  .toploader {
+    @apply relative rounded-[8px] bg-muted p-[5px];
+  }
+  .holo {
+    position: relative;
+    overflow: hidden;
+    border-radius: 5px;
+  }
+
+  .scroll-row {
+    @apply flex gap-3 overflow-x-auto pb-2;
+    scrollbar-width: none;
+  }
+  .scroll-row::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Texte des pages d'information */
+.doc h2 {
+  @apply mb-2 mt-9 text-[20px] font-bold tracking-[-0.02em];
+}
+.doc h3 {
+  @apply mb-1 mt-5 text-[16px] font-bold;
+}
+.doc p,
+.doc li {
+  @apply text-[15px] leading-relaxed text-ink/80;
+}
+.doc p {
+  @apply mb-3;
+}
+.doc ul {
+  @apply mb-3 list-disc space-y-1 pl-5;
+}
+.doc a {
+  @apply font-semibold text-ink underline underline-offset-2;
+}
+.doc mark {
+  @apply rounded bg-seal/10 px-1 text-seal;
+}

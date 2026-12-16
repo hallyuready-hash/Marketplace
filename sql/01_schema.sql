@@ -1,0 +1,224 @@
+CREATE TABLE "albums" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"group_id" integer NOT NULL,
+	"title" text NOT NULL,
+	"year" integer,
+	"sort" integer DEFAULT 0 NOT NULL
+);
+
+CREATE TABLE "collection" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"group_id" integer NOT NULL,
+	"member_id" integer,
+	"album_id" integer,
+	"version" text,
+	"source" text DEFAULT 'manuel' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "follows" (
+	"user_id" integer NOT NULL,
+	"group_id" integer NOT NULL,
+	CONSTRAINT "follows_user_id_group_id_pk" PRIMARY KEY("user_id","group_id")
+);
+
+CREATE TABLE "groups" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"slug" text NOT NULL,
+	"name" text NOT NULL,
+	"hangul" text,
+	"color" text DEFAULT '#111114' NOT NULL,
+	"text_color" text DEFAULT '#FFFFFF' NOT NULL,
+	"comeback_until" timestamp,
+	"comeback_label" text,
+	"sort" integer DEFAULT 100 NOT NULL,
+	CONSTRAINT "groups_slug_unique" UNIQUE("slug")
+);
+
+CREATE TABLE "listings" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"seller_id" integer NOT NULL,
+	"title" text NOT NULL,
+	"description" text,
+	"universe" text NOT NULL,
+	"subcategory" text NOT NULL,
+	"group_id" integer,
+	"member_id" integer,
+	"album_id" integer,
+	"version" text,
+	"condition" text NOT NULL,
+	"official" boolean DEFAULT true NOT NULL,
+	"mode" text DEFAULT 'vente' NOT NULL,
+	"price_cents" integer,
+	"images" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"city" text,
+	"status" text DEFAULT 'active' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "members" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"group_id" integer NOT NULL,
+	"name" text NOT NULL,
+	"sort" integer DEFAULT 0 NOT NULL
+);
+
+CREATE TABLE "notifications" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"type" text NOT NULL,
+	"title" text NOT NULL,
+	"body" text,
+	"href" text,
+	"read" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "orders" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"listing_id" integer NOT NULL,
+	"buyer_id" integer NOT NULL,
+	"seller_id" integer NOT NULL,
+	"item_cents" integer NOT NULL,
+	"fee_cents" integer NOT NULL,
+	"shipping_cents" integer NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"stripe_session_id" text,
+	"charge_id" text,
+	"transfer_id" text,
+	"tracking" text,
+	"demo" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "request_offers" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"request_id" integer NOT NULL,
+	"seller_id" integer NOT NULL,
+	"listing_id" integer NOT NULL,
+	"message" text,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "requests" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"title" text NOT NULL,
+	"description" text,
+	"universe" text NOT NULL,
+	"subcategory" text NOT NULL,
+	"group_id" integer,
+	"member_id" integer,
+	"album_id" integer,
+	"version" text,
+	"mode" text DEFAULT 'achat' NOT NULL,
+	"budget_cents" integer,
+	"status" text DEFAULT 'open' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "reviews" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"author_id" integer NOT NULL,
+	"target_id" integer NOT NULL,
+	"order_id" integer,
+	"trade_id" integer,
+	"rating" integer NOT NULL,
+	"comment" text,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "settings" (
+	"key" text PRIMARY KEY NOT NULL,
+	"value" text NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "trades" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"proposer_id" integer NOT NULL,
+	"receiver_id" integer NOT NULL,
+	"target_listing_id" integer NOT NULL,
+	"offered_listing_ids" jsonb NOT NULL,
+	"message" text,
+	"status" text DEFAULT 'proposed' NOT NULL,
+	"proposer_tracking" text,
+	"receiver_tracking" text,
+	"proposer_received" boolean DEFAULT false NOT NULL,
+	"receiver_received" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "users" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"email" text NOT NULL,
+	"pseudo" text NOT NULL,
+	"password_hash" text NOT NULL,
+	"is_adult" boolean DEFAULT false NOT NULL,
+	"bio" text,
+	"stripe_account_id" text,
+	"stripe_onboarded" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "users_email_unique" UNIQUE("email"),
+	CONSTRAINT "users_pseudo_unique" UNIQUE("pseudo")
+);
+
+CREATE TABLE "wishes" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"group_id" integer NOT NULL,
+	"member_id" integer,
+	"album_id" integer,
+	"version" text,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+ALTER TABLE "albums" ADD CONSTRAINT "albums_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "collection" ADD CONSTRAINT "collection_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "collection" ADD CONSTRAINT "collection_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "collection" ADD CONSTRAINT "collection_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "collection" ADD CONSTRAINT "collection_album_id_albums_id_fk" FOREIGN KEY ("album_id") REFERENCES "public"."albums"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "follows" ADD CONSTRAINT "follows_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "follows" ADD CONSTRAINT "follows_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "listings" ADD CONSTRAINT "listings_seller_id_users_id_fk" FOREIGN KEY ("seller_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "listings" ADD CONSTRAINT "listings_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "listings" ADD CONSTRAINT "listings_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "listings" ADD CONSTRAINT "listings_album_id_albums_id_fk" FOREIGN KEY ("album_id") REFERENCES "public"."albums"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "members" ADD CONSTRAINT "members_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "orders" ADD CONSTRAINT "orders_listing_id_listings_id_fk" FOREIGN KEY ("listing_id") REFERENCES "public"."listings"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "orders" ADD CONSTRAINT "orders_buyer_id_users_id_fk" FOREIGN KEY ("buyer_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "orders" ADD CONSTRAINT "orders_seller_id_users_id_fk" FOREIGN KEY ("seller_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "request_offers" ADD CONSTRAINT "request_offers_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "request_offers" ADD CONSTRAINT "request_offers_seller_id_users_id_fk" FOREIGN KEY ("seller_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "request_offers" ADD CONSTRAINT "request_offers_listing_id_listings_id_fk" FOREIGN KEY ("listing_id") REFERENCES "public"."listings"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "requests" ADD CONSTRAINT "requests_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "requests" ADD CONSTRAINT "requests_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "requests" ADD CONSTRAINT "requests_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "requests" ADD CONSTRAINT "requests_album_id_albums_id_fk" FOREIGN KEY ("album_id") REFERENCES "public"."albums"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "reviews" ADD CONSTRAINT "reviews_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "reviews" ADD CONSTRAINT "reviews_target_id_users_id_fk" FOREIGN KEY ("target_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "reviews" ADD CONSTRAINT "reviews_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "reviews" ADD CONSTRAINT "reviews_trade_id_trades_id_fk" FOREIGN KEY ("trade_id") REFERENCES "public"."trades"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "trades" ADD CONSTRAINT "trades_proposer_id_users_id_fk" FOREIGN KEY ("proposer_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "trades" ADD CONSTRAINT "trades_receiver_id_users_id_fk" FOREIGN KEY ("receiver_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "trades" ADD CONSTRAINT "trades_target_listing_id_listings_id_fk" FOREIGN KEY ("target_listing_id") REFERENCES "public"."listings"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "wishes" ADD CONSTRAINT "wishes_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "wishes" ADD CONSTRAINT "wishes_group_id_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."groups"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "wishes" ADD CONSTRAINT "wishes_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "wishes" ADD CONSTRAINT "wishes_album_id_albums_id_fk" FOREIGN KEY ("album_id") REFERENCES "public"."albums"("id") ON DELETE no action ON UPDATE no action;
+CREATE INDEX "albums_group_idx" ON "albums" USING btree ("group_id");
+CREATE INDEX "collection_user_idx" ON "collection" USING btree ("user_id","group_id");
+CREATE INDEX "listings_status_idx" ON "listings" USING btree ("status");
+CREATE INDEX "listings_group_idx" ON "listings" USING btree ("group_id","member_id","album_id");
+CREATE INDEX "listings_universe_idx" ON "listings" USING btree ("universe","subcategory");
+CREATE INDEX "members_group_idx" ON "members" USING btree ("group_id");
+CREATE INDEX "notifications_user_idx" ON "notifications" USING btree ("user_id","read");
+CREATE UNIQUE INDEX "request_offers_unique_idx" ON "request_offers" USING btree ("request_id","listing_id");
+CREATE INDEX "requests_status_idx" ON "requests" USING btree ("status");
+CREATE INDEX "requests_match_idx" ON "requests" USING btree ("group_id","member_id","album_id");
+CREATE UNIQUE INDEX "reviews_order_author_idx" ON "reviews" USING btree ("order_id","author_id");
+CREATE UNIQUE INDEX "reviews_trade_author_idx" ON "reviews" USING btree ("trade_id","author_id");
+CREATE INDEX "wishes_match_idx" ON "wishes" USING btree ("group_id","member_id","album_id");

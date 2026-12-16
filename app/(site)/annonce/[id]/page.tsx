@@ -1,0 +1,224 @@
+/* eslint-disable @next/next/no-img-element */
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { avg, count, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { reviews } from "@/lib/schema";
+import { getListing, searchListings } from "@/lib/queries";
+import { currentUser } from "@/lib/auth";
+import { buyerFeeCents, euros, shippingCents, timeAgo } from "@/lib/format";
+import { cityBySlug, modeLabel } from "@/lib/constants";
+import { addWish, buy, removeListing } from "@/app/actions";
+import { stripeEnabled } from "@/lib/stripe";
+import Flash from "@/components/Flash";
+import Grid from "@/components/Grid";
+
+export const dynamic = "force-dynamic";
+
+type P = Promise<{ id: string }>;
+type SP = Promise<Record<string, string | undefined>>;
+
+export async function generateMetadata({ params }: { params: P }): Promise<Metadata> {
+  const l = await getListing(Number((await params).id));
+  if (!l) return {};
+  return {
+    title: l.title,
+    description: `${l.title} · ${l.condition}${l.priceCents ? ` · ${euros(l.priceCents)}` : ""}. Paiement bloqué jusqu'à la réception.`,
+    openGraph: l.images[0] ? { images: [l.images[0]] } : undefined,
+  };
+}
+
+export default async function ListingPage({ params, searchParams }: { params: P; searchParams: SP }) {
+  const id = Number((await params).id);
+  const sp = await searchParams;
+  if (!id) notFound();
+  const l = await getListing(id);
+  if (!l || l.status === "removed") notFound();
+  const user = await currentUser();
+  const [[rating], similar] = await Promise.all([
+    db
+      .select({ n: count(), avg: avg(reviews.rating) })
+      .from(reviews)
+      .where(eq(reviews.targetId, l.sellerId)),
+    l.groupSlug
+      ? searchListings({ groupe: l.groupSlug, limit: 6 }).then((r) => r.filter((x) => x.id !== l.id).slice(0, 5))
+      : Promise.resolve([]),
+  ]);
+
+  const mine = user?.id === l.sellerId;
+  const available = l.status === "active";
+  const canBuy = available && !mine && l.mode !== "echange" && l.priceCents;
+  const canTrade = available && !mine && l.mode !== "vente";
+  const fee = l.priceCents ? buyerFeeCents(l.priceCents) : 0;
+  const ship = shippingCents();
+  const isPC = l.subcategory === "Photocards";
+
+  return (
+    <div>
+      {sp.nouvelle && (
+        <div className="mb-5 rounded-[10px] border border-jade/30 bg-jade/10 px-4 py-3 font-bold text-jade">
+          Annonce publiée ! Les fans qui la cherchaient viennent d&apos;être prévenus.
+        </div>
+      )}
+      <Flash erreur={sp.erreur} ok={sp.ok} />
+
+      <div className="grid gap-8 md:grid-cols-[minmax(0,420px)_1fr]">
+        {/* Visuels */}
+        <div>
+          <div className={isPC ? "toploader mx-auto max-w-[240px] sm:max-w-[320px]" : "border border-line rounded-[10px] bg-muted p-2"}>
+            <div
+              className={`holo ${isPC ? "aspect-pc" : "aspect-square"} w-full overflow-hidden`}
+              style={{ background: l.groupColor ?? "#111114" }}
+            >
+              {l.images[0] ? (
+                <img src={l.images[0]} alt={l.title} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full flex-col justify-between p-4" style={{ color: l.groupText ?? "#fff" }}>
+                  <span />
+                  <span className="stamp text-[26px] mt-auto">{l.memberName ?? l.groupName ?? l.title}</span>
+                  <span className="text-xs font-bold">{l.albumTitle ?? "Photo à venir"}</span>
+                </div>
+              )}
+            </div>
+          </div>
+          {l.images.length > 1 && (
+            <div className="mt-3 flex gap-2">
+              {l.images.slice(1).map((src) => (
+                <a key={src} href={src} target="_blank" rel="noreferrer" className="block w-20 border border-line bg-muted p-0.5">
+                  <img src={src} alt="" className="aspect-square w-full object-cover" />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Infos */}
+        <div>
+          <div className="flex flex-wrap gap-1.5">
+            {l.groupSlug && (
+              <Link
+                href={`/groupe/${l.groupSlug}`}
+                className="border border-line px-2 py-0.5 text-[12px] font-bold"
+                style={{ background: l.groupColor ?? undefined, color: l.groupText ?? undefined }}
+              >
+                {l.groupName}
+              </Link>
+            )}
+            <span className="tag">{l.subcategory}</span>
+            {l.version && <span className="tag">{l.version}</span>}
+            <span className="tag">{l.official ? "Officiel" : "Non officiel"}</span>
+          </div>
+
+          <h1 className="stamp mt-3 text-[22px]">{l.title}</h1>
+          <p className="mt-1 text-xs text-stone">
+            {[l.memberName, l.albumTitle].filter(Boolean).join(" · ")} · publiée {timeAgo(l.createdAt)}
+          </p>
+          {l.city && cityBySlug(l.city) && (
+            <Link href={`/ville/${l.city}`} className="mt-2 inline-flex items-center gap-1.5 rounded-[6px] bg-muted px-2.5 py-1 text-[13px] font-semibold">
+              {cityBySlug(l.city)!.name} · remise en main propre possible
+            </Link>
+          )}
+
+          <div className="panel mt-5 p-4">
+            <div className="flex items-end justify-between">
+              <p className="text-3xl font-semibold">
+                {l.priceCents ? euros(l.priceCents) : <span className="text-cobalt">Échange uniquement</span>}
+              </p>
+              <span className="tag">{modeLabel(l.mode)}</span>
+            </div>
+            {l.priceCents && l.mode !== "echange" ? (
+              <dl className="mt-3 space-y-1 border-t-2 border-dashed border-line pt-3 text-xs">
+                <Row k="Protection acheteur" v={euros(fee)} />
+                <Row k="Envoi suivi" v={euros(ship)} />
+                <Row k="Total" v={euros(l.priceCents + fee + ship)} strong />
+              </dl>
+            ) : null}
+
+            {!available && <p className="mt-4 font-bold text-alert">Cette annonce n&apos;est plus disponible.</p>}
+
+            <div className="mt-4 grid gap-2">
+              {canBuy && (
+                <form action={buy}>
+                  <input type="hidden" name="listingId" value={l.id} />
+                  <button className="btn w-full">Acheter · paiement protégé</button>
+                </form>
+              )}
+              {canTrade && (
+                <Link href={`/echanges/proposer/${l.id}`} className="btn-ghost w-full">
+                  Proposer un échange
+                </Link>
+              )}
+              {mine && available && (
+                <form action={removeListing}>
+                  <input type="hidden" name="id" value={l.id} />
+                  <button className="btn-danger w-full">Retirer l&apos;annonce</button>
+                </form>
+              )}
+            </div>
+            {canBuy && !stripeEnabled() && (
+              <p className="mt-2 text-[11px] text-stone">Mode démo : aucun paiement réel n&apos;est effectué.</p>
+            )}
+            <p className="mt-3 text-xs text-ink/70">
+              Ton argent reste bloqué jusqu&apos;à ce que tu confirmes avoir reçu l&apos;article.
+            </p>
+          </div>
+
+          <dl className="mt-5 grid grid-cols-2 gap-2 text-sm">
+            <Info k="État" v={l.condition} />
+            <Info k="Version" v={l.version ?? "—"} />
+          </dl>
+
+          {l.description && <p className="mt-5 whitespace-pre-line text-[15px] leading-relaxed">{l.description}</p>}
+
+          <Link href={`/vendeur/${encodeURIComponent(l.sellerPseudo)}`} className="mt-6 flex items-center justify-between border border-line bg-card px-4 py-3 hover:bg-muted">
+            <span>
+              <span className="block text-[12px] font-bold text-stone">Vendeur</span>
+              <span className="font-extrabold">@{l.sellerPseudo}</span>
+            </span>
+            <span className="text-sm">
+              {rating.n ? `★ ${Number(rating.avg).toFixed(1)} (${rating.n})` : "Nouveau"}
+            </span>
+          </Link>
+
+          {l.groupId && !mine && (
+            <form action={addWish} className="mt-3">
+              <input type="hidden" name="groupId" value={l.groupId} />
+              {l.memberId && <input type="hidden" name="memberId" value={l.memberId} />}
+              {l.albumId && <input type="hidden" name="albumId" value={l.albumId} />}
+              <input type="hidden" name="retour" value={`/annonce/${l.id}`} />
+              <button className="w-full rounded-lg border-2 border-dashed border-line px-3 py-2 text-sm font-bold hover:bg-card">
+                ♥ M&apos;alerter des cartes similaires
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {similar.length > 0 && (
+        <section className="mt-12">
+          <h2 className="stamp mb-4 text-[19px]">Autres annonces {l.groupName}</h2>
+          <Grid items={similar} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Row({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
+  return (
+    <div className={`flex justify-between ${strong ? "pt-1 text-sm font-semibold" : ""}`}>
+      <dt>{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  );
+}
+
+function Info({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="border border-line bg-card px-3 py-2">
+      <dt className="text-[11px] font-bold text-stone">{k}</dt>
+      <dd className="font-bold">{v}</dd>
+    </div>
+  );
+}

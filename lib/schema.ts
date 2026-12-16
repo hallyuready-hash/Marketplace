@@ -1,0 +1,301 @@
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  boolean,
+  timestamp,
+  jsonb,
+  primaryKey,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  pseudo: text("pseudo").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  isAdult: boolean("is_adult").notNull().default(false),
+  bio: text("bio"),
+  stripeAccountId: text("stripe_account_id"),
+  stripeOnboarded: boolean("stripe_onboarded").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const groups = pgTable("groups", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  hangul: text("hangul"),
+  color: text("color").notNull().default("#111114"),
+  textColor: text("text_color").notNull().default("#FFFFFF"),
+  comebackUntil: timestamp("comeback_until"),
+  comebackLabel: text("comeback_label"),
+  sort: integer("sort").notNull().default(100),
+});
+
+export const members = pgTable(
+  "members",
+  {
+    id: serial("id").primaryKey(),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sort: integer("sort").notNull().default(0),
+  },
+  (t) => [index("members_group_idx").on(t.groupId)]
+);
+
+export const albums = pgTable(
+  "albums",
+  {
+    id: serial("id").primaryKey(),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    year: integer("year"),
+    sort: integer("sort").notNull().default(0),
+  },
+  (t) => [index("albums_group_idx").on(t.groupId)]
+);
+
+export const listings = pgTable(
+  "listings",
+  {
+    id: serial("id").primaryKey(),
+    sellerId: integer("seller_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    universe: text("universe").notNull(),
+    subcategory: text("subcategory").notNull(),
+    groupId: integer("group_id").references(() => groups.id),
+    memberId: integer("member_id").references(() => members.id),
+    albumId: integer("album_id").references(() => albums.id),
+    version: text("version"),
+    condition: text("condition").notNull(),
+    official: boolean("official").notNull().default(true),
+    // vente | echange | both
+    mode: text("mode").notNull().default("vente"),
+    priceCents: integer("price_cents"),
+    images: jsonb("images").$type<string[]>().notNull().default([]),
+    // Ville du vendeur (slug de CITIES), pour la remise en main propre
+    city: text("city"),
+    // active | reserved | sold | traded | removed
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("listings_status_idx").on(t.status),
+    index("listings_group_idx").on(t.groupId, t.memberId, t.albumId),
+    index("listings_universe_idx").on(t.universe, t.subcategory),
+  ]
+);
+
+export const wishes = pgTable(
+  "wishes",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id),
+    memberId: integer("member_id").references(() => members.id),
+    albumId: integer("album_id").references(() => albums.id),
+    version: text("version"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("wishes_match_idx").on(t.groupId, t.memberId, t.albumId)]
+);
+
+export const follows = pgTable(
+  "follows",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.groupId] })]
+);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    read: boolean("read").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("notifications_user_idx").on(t.userId, t.read)]
+);
+
+export const orders = pgTable("orders", {
+  id: serial("id").primaryKey(),
+  listingId: integer("listing_id")
+    .notNull()
+    .references(() => listings.id),
+  buyerId: integer("buyer_id")
+    .notNull()
+    .references(() => users.id),
+  sellerId: integer("seller_id")
+    .notNull()
+    .references(() => users.id),
+  itemCents: integer("item_cents").notNull(),
+  feeCents: integer("fee_cents").notNull(),
+  shippingCents: integer("shipping_cents").notNull(),
+  // pending | paid | shipped | delivered | cancelled
+  status: text("status").notNull().default("pending"),
+  stripeSessionId: text("stripe_session_id"),
+  chargeId: text("charge_id"),
+  transferId: text("transfer_id"),
+  tracking: text("tracking"),
+  demo: boolean("demo").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const trades = pgTable("trades", {
+  id: serial("id").primaryKey(),
+  proposerId: integer("proposer_id")
+    .notNull()
+    .references(() => users.id),
+  receiverId: integer("receiver_id")
+    .notNull()
+    .references(() => users.id),
+  targetListingId: integer("target_listing_id")
+    .notNull()
+    .references(() => listings.id),
+  offeredListingIds: jsonb("offered_listing_ids").$type<number[]>().notNull(),
+  message: text("message"),
+  // proposed | accepted | refused | cancelled | completed
+  status: text("status").notNull().default("proposed"),
+  proposerTracking: text("proposer_tracking"),
+  receiverTracking: text("receiver_tracking"),
+  proposerReceived: boolean("proposer_received").notNull().default(false),
+  receiverReceived: boolean("receiver_received").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const collection = pgTable(
+  "collection",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id),
+    memberId: integer("member_id").references(() => members.id),
+    albumId: integer("album_id").references(() => albums.id),
+    version: text("version"),
+    // manuel | achat | echange
+    source: text("source").notNull().default("manuel"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("collection_user_idx").on(t.userId, t.groupId)]
+);
+
+export const reviews = pgTable(
+  "reviews",
+  {
+    id: serial("id").primaryKey(),
+    authorId: integer("author_id")
+      .notNull()
+      .references(() => users.id),
+    targetId: integer("target_id")
+      .notNull()
+      .references(() => users.id),
+    orderId: integer("order_id").references(() => orders.id),
+    tradeId: integer("trade_id").references(() => trades.id),
+    rating: integer("rating").notNull(),
+    comment: text("comment"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("reviews_order_author_idx").on(t.orderId, t.authorId),
+    uniqueIndex("reviews_trade_author_idx").on(t.tradeId, t.authorId),
+  ]
+);
+
+export type User = typeof users.$inferSelect;
+export type Group = typeof groups.$inferSelect;
+export type Member = typeof members.$inferSelect;
+export type Album = typeof albums.$inferSelect;
+export type Listing = typeof listings.$inferSelect;
+export type Order = typeof orders.$inferSelect;
+export type Trade = typeof trades.$inferSelect;
+
+/** Recherche inversée (« Je cherche » / WTB) : un fan publie ce qu'il cherche */
+export const requests = pgTable(
+  "requests",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    universe: text("universe").notNull(),
+    subcategory: text("subcategory").notNull(),
+    groupId: integer("group_id").references(() => groups.id),
+    memberId: integer("member_id").references(() => members.id),
+    albumId: integer("album_id").references(() => albums.id),
+    version: text("version"),
+    // achat | echange | both
+    mode: text("mode").notNull().default("achat"),
+    budgetCents: integer("budget_cents"),
+    // open | fulfilled | closed
+    status: text("status").notNull().default("open"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("requests_status_idx").on(t.status),
+    index("requests_match_idx").on(t.groupId, t.memberId, t.albumId),
+  ]
+);
+
+/** Offre d'un vendeur sur une recherche : il propose une de ses annonces */
+export const requestOffers = pgTable(
+  "request_offers",
+  {
+    id: serial("id").primaryKey(),
+    requestId: integer("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    sellerId: integer("seller_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    listingId: integer("listing_id")
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    message: text("message"),
+    // pending | accepted | declined
+    status: text("status").notNull().default("pending"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("request_offers_unique_idx").on(t.requestId, t.listingId)]
+);
+
+export type Request = typeof requests.$inferSelect;
+
+/** Réglages du site modifiables depuis l'admin (photos du hero, vignettes, textes) */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
