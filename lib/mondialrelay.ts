@@ -184,7 +184,8 @@ export async function mrCreateLabel(opts: {
     const xml = await r.text();
     const get = (tag: string) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1] ?? "";
     const stat = get("STAT");
-    if (!r.ok && !stat) throw new Error(`Mondial Relay HTTP ${r.status}`);
+    const fault = xml.match(/<faultstring>([\s\S]*?)<\/faultstring>/)?.[1];
+    if (!r.ok && !stat) throw new Error(`Mondial Relay HTTP ${r.status} : ${fault?.slice(0, 300) ?? xml.slice(0, 300)}`);
     if (stat !== "0") throw new Error(`Mondial Relay ${stat} : ${MR_ERRORS[stat] ?? "erreur inconnue"}`);
     const path = get("URL_Etiquette").replace(/&amp;/g, "&");
     const fmt = opts.format ?? "10x15";
@@ -227,7 +228,8 @@ export async function mrSearchRelays(cp: string, opts?: { creds?: { enseigne: st
   });
   const xml = await r.text();
   const stat = xml.match(/<STAT>([^<]*)<\/STAT>/)?.[1] ?? "";
-  if (stat !== "0") throw new Error(`Mondial Relay ${stat || r.status} : ${MR_ERRORS[stat] ?? "erreur"}`);
+  const fault = xml.match(/<faultstring>([\s\S]*?)<\/faultstring>/)?.[1];
+  if (stat !== "0") throw new Error(`Mondial Relay ${stat || r.status} : ${MR_ERRORS[stat] ?? fault?.slice(0, 300) ?? xml.slice(0, 300)}`);
   const blocks = xml.match(/<PointRelais_Details>[\s\S]*?<\/PointRelais_Details>/g) ?? [];
   const g = (b: string, t: string) => (b.match(new RegExp(`<${t}>([^<]*)</${t}>`))?.[1] ?? "").trim();
   return blocks.map((b) => ({ id: g(b, "Num"), name: g(b, "LgAdr1"), address: g(b, "LgAdr3"), zip: g(b, "CP"), city: g(b, "Ville") }));
