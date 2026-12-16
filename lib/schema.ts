@@ -380,3 +380,28 @@ export const reports = pgTable("reports", {
   status: text("status").notNull().default("open"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+/** Offres de prix : l'acheteur propose, le vendeur accepte, refuse ou fait une contre-offre */
+export const offers = pgTable(
+  "offers",
+  {
+    id: serial("id").primaryKey(),
+    listingId: integer("listing_id")
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    buyerId: integer("buyer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sellerId: integer("seller_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amountCents: integer("amount_cents").notNull(),
+    // Prix final si le vendeur fait une contre-offre
+    counterCents: integer("counter_cents"),
+    // pending (attend le vendeur) | countered (attend l'acheteur) | accepted | declined | cancelled | used
+    status: text("status").notNull().default("pending"),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("offers_listing_idx").on(t.listingId, t.status), index("offers_buyer_idx").on(t.buyerId, t.status)]
+);

@@ -9,6 +9,7 @@ const ITEMS: [string, string][] = [
   ["/messages", "Messages"],
   ["/favoris", "Favoris"],
   ["/compte/annonces", "Mes annonces"],
+  ["/compte/offres", "Offres"],
   ["/commandes?vue=ventes", "Mes ventes"],
   ["/commandes", "Mes achats"],
   ["/echanges", "Échanges"],

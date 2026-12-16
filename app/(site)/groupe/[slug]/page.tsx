@@ -21,6 +21,7 @@ export async function generateMetadata({ params }: { params: P }): Promise<Metad
   if (!g) return {};
   return {
     title: `Photocards et merch ${g.name} d'occasion`,
+    alternates: { canonical: `/groupe/${g.slug}` },
     description: `Achète, vends et échange les photocards, albums et lightsticks ${g.name}, membre par membre.`,
   };
 }

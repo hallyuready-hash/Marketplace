@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { CITIES, UNIVERSES, cityBySlug } from "@/lib/constants";
 import { getGroupsWithCounts, listRequests, platformStats, searchListings } from "@/lib/queries";
+import LaunchBlock from "@/components/LaunchBlock";
 import Grid from "@/components/Grid";
 import GroupRail from "@/components/GroupRail";
 import RequestCard from "@/components/RequestCard";
@@ -87,12 +88,20 @@ export default async function CityPage({ params }: { params: P }) {
 
       {/* Chiffres (réels, issus de la base) */}
       <section className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line lg:grid-cols-4">
-        {[
-          [stats.listings, "annonces en ligne"],
-          [stats.local, `annonces à ${c.name}`],
-          [stats.groups, "groupes référencés"],
-          ["0 %", "de commission vendeur"],
-        ].map(([n, l]) => (
+        {(stats.listings >= 20
+          ? [
+              [stats.listings, "annonces en ligne"],
+              [stats.local, `annonces à ${c.name}`],
+              [stats.groups, "groupes référencés"],
+              ["0 %", "de commission vendeur"],
+            ]
+          : [
+              [stats.groups, "groupes référencés"],
+              [stats.albums, "albums au catalogue"],
+              ["0 %", "de commission vendeur"],
+              ["100 %", "des paiements protégés"],
+            ]
+        ).map(([n, l]) => (
           <div key={String(l)} className="bg-white px-5 py-6">
             <p className="text-[34px] font-extrabold leading-none tracking-[-0.04em]">{n}</p>
             <p className="mt-1 text-[13px] text-stone">{l}</p>
@@ -107,7 +116,11 @@ export default async function CityPage({ params }: { params: P }) {
           sub={local.length ? "Remise en main propre possible avec ces vendeurs" : `Pas encore d'annonce publiée depuis ${c.name} : sois le premier, ou fais-toi livrer.`}
           href={local.length ? `/recherche?ville=${c.slug}` : "/recherche"}
         />
-        <Grid items={local.length ? local : latest} empty={`Aucune annonce pour l'instant à ${c.name}.`} />
+        {local.length || latest.length ? (
+          <Grid items={local.length ? local : latest} empty={`Aucune annonce pour l'instant à ${c.name}.`} />
+        ) : (
+          <LaunchBlock city={c.name} />
+        )}
       </section>
 
       {/* Réassurance */}

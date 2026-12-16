@@ -20,9 +20,9 @@ export default function GroupRail({ groups }: { groups: GroupWithCount[] }) {
           <span className="w-full truncate text-[12px] font-semibold leading-tight">{g.name}</span>
           {g.onComeback ? (
             <span className="-mt-1 text-[10px] font-bold text-seal">Comeback</span>
-          ) : (
+          ) : g.count > 0 ? (
             <span className="-mt-1 text-[10px] text-stone">{g.count}</span>
-          )}
+          ) : null}
         </Link>
       ))}
     </div>

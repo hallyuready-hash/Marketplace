@@ -273,13 +273,14 @@ export async function listRequests(p: { univers?: string; groupe?: string; userI
 
 /** Chiffres réels de la plateforme (pas de chiffres inventés) */
 export async function platformStats(city?: string) {
-  const [[l], [u], [g], [c]] = await Promise.all([
+  const [[l], [u], [g], [c], [a]] = await Promise.all([
     db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(listings).where(eq(listings.status, "active")),
     db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(users),
     db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(groups),
     city
       ? db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(listings).where(and(eq(listings.status, "active"), eq(listings.city, city)))
       : Promise.resolve([{ n: 0 }]),
+    db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(albums),
   ]);
-  return { listings: l.n, members: u.n, groups: g.n, local: c.n };
+  return { listings: l.n, members: u.n, groups: g.n, local: c.n, albums: a.n };
 }

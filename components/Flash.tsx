@@ -14,6 +14,12 @@ const OK: Record<string, string> = {
   boutique: "Boutique mise à jour.",
   prix: "Prix mis à jour. En cas de baisse, les fans qui suivent cet article sont prévenus.",
   apparence: "Apparence mise à jour. Les changements sont visibles sur l'accueil.",
+  offre_envoyee: "Offre envoyée ! Le vendeur a 48 h pour répondre, tu seras prévenu·e.",
+  offre_acceptee: "Offre acceptée. L'acheteur a 48 h pour payer à ce prix.",
+  offre_ok: "C'est noté ! Tu peux acheter au prix convenu pendant 48 h.",
+  offre_contre: "Contre-offre envoyée à l'acheteur.",
+  offre_refusee: "Offre refusée.",
+  offre_annulee: "Offre annulée.",
   "1": "C'est fait.",
 };
 

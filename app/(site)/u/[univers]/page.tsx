@@ -13,7 +13,7 @@ type SP = Promise<Record<string, string | undefined>>;
 
 export async function generateMetadata({ params }: { params: P }): Promise<Metadata> {
   const u = universeBySlug((await params).univers);
-  return u ? { title: `${u.name} d'occasion`, description: `${u.subcategories.join(", ")} : achat, vente et échange entre fans.` } : {};
+  return u ? { title: `${u.name} d'occasion`, alternates: { canonical: `/u/${u.slug}` }, description: `${u.subcategories.join(", ")} : achat, vente et échange entre fans.` } : {};
 }
 
 export default async function UniversePage({ params, searchParams }: { params: P; searchParams: SP }) {

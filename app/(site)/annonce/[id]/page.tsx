@@ -7,9 +7,10 @@ import { db } from "@/lib/db";
 import { favorites, reviews } from "@/lib/schema";
 import { getListing, searchListings } from "@/lib/queries";
 import { currentUser } from "@/lib/auth";
-import { buyerFeeCents, euros, shippingCents, timeAgo } from "@/lib/format";
+import { buyerFeeCents, euros, shippingCents, siteUrl, timeAgo } from "@/lib/format";
 import { cityBySlug, modeLabel } from "@/lib/constants";
-import { addWish, buy, removeListing, reportListing, startConversation } from "@/app/actions";
+import { addWish, answerOffer, buy, makePriceOffer, removeListing, reportListing, startConversation } from "@/app/actions";
+import { expired, finalCents, minOfferCents, myOfferOn, pendingOffersCount } from "@/lib/offers";
 import { REPORT_REASONS } from "@/lib/safety";
 import FavButton from "@/components/FavButton";
 import { stripeEnabled } from "@/lib/stripe";
@@ -28,7 +29,9 @@ export async function generateMetadata({ params }: { params: P }): Promise<Metad
   return {
     title: l.title,
     description: `${l.title} · ${l.condition}${l.priceCents ? ` · ${euros(l.priceCents)}` : ""}. Paiement bloqué jusqu'à la réception.`,
-    openGraph: l.images[0] ? { images: [l.images[0]] } : undefined,
+    alternates: { canonical: `/annonce/${l.id}` },
+    openGraph: { type: "website", title: l.title, images: l.images[0] ? [l.images[0]] : undefined },
+    robots: l.status === "active" ? undefined : { index: false },
   };
 }
 
@@ -54,6 +57,11 @@ export default async function ListingPage({ params, searchParams }: { params: P;
   ]);
 
   const mine = user?.id === l.sellerId;
+  const [myOffer, sellerPending] = await Promise.all([
+    user && !mine ? myOfferOn(l.id, user.id) : Promise.resolve(null),
+    user && mine ? pendingOffersCount(user.id) : Promise.resolve(0),
+  ]);
+  const offer = myOffer && !expired(myOffer) ? myOffer : null;
   const available = l.status === "active";
   const canBuy = available && !mine && l.mode !== "echange" && l.priceCents;
   const canTrade = available && !mine && l.mode !== "vente";
@@ -61,8 +69,46 @@ export default async function ListingPage({ params, searchParams }: { params: P;
   const ship = shippingCents();
   const isPC = l.subcategory === "Photocards";
 
+  const base = siteUrl();
+  const jsonLd = [
+    {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: l.title,
+      description: l.description || `${l.title} · ${l.condition}`,
+      image: l.images.map((src) => (src.startsWith("http") ? src : `${base}${src}`)),
+      category: l.subcategory,
+      ...(l.groupName ? { brand: { "@type": "Brand", name: l.groupName } } : {}),
+      ...(l.priceCents && l.mode !== "echange"
+        ? {
+            offers: {
+              "@type": "Offer",
+              url: `${base}/annonce/${l.id}`,
+              price: (l.priceCents / 100).toFixed(2),
+              priceCurrency: "EUR",
+              itemCondition: /neuf|scell/i.test(l.condition) ? "https://schema.org/NewCondition" : "https://schema.org/UsedCondition",
+              availability: l.status === "active" ? "https://schema.org/InStock" : "https://schema.org/SoldOut",
+              seller: { "@type": "Person", name: `@${l.sellerPseudo}` },
+            },
+          }
+        : {}),
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Accueil", item: base },
+        isPC
+          ? { "@type": "ListItem", position: 2, name: "Photocards", item: `${base}/photocards` }
+          : { "@type": "ListItem", position: 2, name: l.subcategory, item: `${base}/u/${l.universe}` },
+        ...(l.groupSlug ? [{ "@type": "ListItem", position: 3, name: l.groupName, item: `${base}/groupe/${l.groupSlug}` }] : []),
+      ],
+    },
+  ];
+
   return (
     <div>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       {sp.nouvelle && (
         <div className="mb-5 rounded-[10px] border border-jade/30 bg-jade/10 px-4 py-3 font-bold text-jade">
           Annonce publiée ! Les fans qui la cherchaient viennent d&apos;être prévenus.
@@ -150,11 +196,83 @@ export default async function ListingPage({ params, searchParams }: { params: P;
             {!available && <p className="mt-4 font-bold text-alert">Cette annonce n&apos;est plus disponible.</p>}
 
             <div className="mt-4 grid gap-2">
+              {canBuy && offer?.status === "accepted" && (
+                <div className="rounded-[10px] border border-jade/40 bg-jade/10 p-3">
+                  <p className="text-[13px] font-bold text-jade">Offre acceptée · {euros(finalCents(offer))}</p>
+                  <p className="text-[12px] text-stone">
+                    Total {euros(finalCents(offer) + buyerFeeCents(finalCents(offer)) + ship)} avec protection et envoi · valable jusqu&apos;au{" "}
+                    {offer.expiresAt.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" })}
+                  </p>
+                  <form action={buy} className="mt-2">
+                    <input type="hidden" name="listingId" value={l.id} />
+                    <input type="hidden" name="offerId" value={offer.id} />
+                    <button className="btn w-full bg-seal hover:bg-seal/90">Acheter à {euros(finalCents(offer))}</button>
+                  </form>
+                </div>
+              )}
               {canBuy && (
                 <form action={buy}>
                   <input type="hidden" name="listingId" value={l.id} />
-                  <button className="btn w-full">Acheter · paiement protégé</button>
+                  <button className={offer?.status === "accepted" ? "btn-ghost w-full" : "btn w-full"}>
+                    Acheter{offer?.status === "accepted" ? ` au prix affiché` : " · paiement protégé"}
+                  </button>
                 </form>
+              )}
+              {canBuy && user && offer?.status === "pending" && (
+                <div className="rounded-[10px] bg-muted p-3 text-[13px]">
+                  <p className="font-bold">Ton offre de {euros(offer.amountCents)} attend la réponse du vendeur.</p>
+                  <form action={answerOffer} className="mt-1">
+                    <input type="hidden" name="offerId" value={offer.id} />
+                    <input type="hidden" name="decision" value="cancel" />
+                    <input type="hidden" name="retour" value={`/annonce/${l.id}`} />
+                    <button className="text-[12px] font-semibold text-stone underline">Annuler mon offre</button>
+                  </form>
+                </div>
+              )}
+              {canBuy && user && offer?.status === "countered" && (
+                <div className="rounded-[10px] border border-ink p-3 text-[13px]">
+                  <p className="font-bold">Contre-offre du vendeur : {euros(offer.counterCents!)}</p>
+                  <p className="text-[12px] text-stone">Tu avais proposé {euros(offer.amountCents)}.</p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <form action={answerOffer}>
+                      <input type="hidden" name="offerId" value={offer.id} />
+                      <input type="hidden" name="decision" value="accept" />
+                      <input type="hidden" name="retour" value={`/annonce/${l.id}`} />
+                      <button className="btn w-full px-3 py-2.5 text-[14px]">Accepter</button>
+                    </form>
+                    <form action={answerOffer}>
+                      <input type="hidden" name="offerId" value={offer.id} />
+                      <input type="hidden" name="decision" value="decline" />
+                      <input type="hidden" name="retour" value={`/annonce/${l.id}`} />
+                      <button className="btn-ghost w-full px-3 py-2.5 text-[14px]">Refuser</button>
+                    </form>
+                  </div>
+                </div>
+              )}
+              {canBuy && (!user || !offer || offer.status === "declined") && (
+                <details className="group rounded-[10px] border border-line">
+                  <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 font-bold">
+                    Faire une offre
+                    <span className="text-stone transition group-open:rotate-45">+</span>
+                  </summary>
+                  <form action={makePriceOffer} className="border-t border-line p-4">
+                    <input type="hidden" name="listingId" value={l.id} />
+                    {offer?.status === "declined" && (
+                      <p className="mb-2 text-[12px] text-alert">Ton offre de {euros(offer.amountCents)} a été refusée. Tu peux en proposer une autre.</p>
+                    )}
+                    <label htmlFor="montant" className="text-[13px] font-semibold">Ton prix</label>
+                    <div className="mt-1 flex gap-2">
+                      <div className="relative flex-1">
+                        <input id="montant" name="montant" inputMode="decimal" required placeholder={((l.priceCents! * 0.85) / 100).toFixed(2).replace(".", ",")} className="field pr-8" />
+                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-stone">€</span>
+                      </div>
+                      <button className="btn shrink-0">Envoyer</button>
+                    </div>
+                    <p className="mt-2 text-[12px] text-stone">
+                      Minimum {euros(minOfferCents(l.priceCents!))}. Le vendeur a 48 h pour accepter, refuser ou te faire une contre-offre. Rien n&apos;est payé avant ton accord.
+                    </p>
+                  </form>
+                </details>
               )}
               {canTrade && (
                 <Link href={`/echanges/proposer/${l.id}`} className="btn-ghost w-full">
@@ -166,6 +284,11 @@ export default async function ListingPage({ params, searchParams }: { params: P;
                   <input type="hidden" name="listingId" value={l.id} />
                   <button className="btn-ghost w-full">Écrire au vendeur</button>
                 </form>
+              )}
+              {mine && sellerPending > 0 && (
+                <Link href="/compte/offres" className="btn w-full bg-seal hover:bg-seal/90">
+                  {sellerPending} offre{sellerPending > 1 ? "s" : ""} à traiter
+                </Link>
               )}
               {mine && available && (
                 <Link href={`/compte/annonces/${l.id}`} className="btn-ghost w-full">Modifier l&apos;annonce</Link>

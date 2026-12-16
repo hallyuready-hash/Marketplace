@@ -17,8 +17,11 @@
 - **Boutiques personnalisées** : photo de profil, bannière, nom de boutique, couleur, présentation, @pseudo modifiable ; adresse courte `hallyu-ready.com/@pseudo` ; pseudos et noms évoquant la plateforme (admin, support, Hallyu Ready…) refusés
 - Photos sans Vercel Blob : stockées en base (1,5 Mo max) et servies par `/api/media/[id]`
 - **Messagerie** acheteur / vendeur par annonce, messages non lus dans le header, alerte automatique si un message parle de paiement ou de contact hors plateforme (PayPal entre amis, virement, téléphone…)
+- **Faire une offre** : l'acheteur propose un prix (minimum 40 %), le vendeur accepte, refuse ou fait une contre-offre ; une offre acceptée permet d'acheter à ce prix pendant 48 h
 - **Favoris** (cœur sur chaque annonce), page Mes favoris, alerte en cas de baisse de prix
 - **Modification complète d'une annonce** (titre, description, photos, état, mode de vente, prix, ville)
+- **Prêt pour Google** : sitemap.xml, robots.txt, données structurées Product / Breadcrumb / WebSite, image de partage, icône
+- **Mode lancement** : tant qu'il n'y a aucune annonce, l'accueil et les pages villes affichent un bloc d'ouverture au lieu de compteurs à zéro
 - **Signalements** d'annonces et file de modération dans l'admin
 - Wishlist avec alertes automatiques, suivi des groupes
 - Binder : collection par album et membre, taux de complétion, cases vides → recherche de la carte

@@ -9,6 +9,7 @@ import {
 } from "@/lib/queries";
 import GroupRail from "@/components/GroupRail";
 import Grid, { favoriteIds } from "@/components/Grid";
+import LaunchBlock from "@/components/LaunchBlock";
 import RequestCard from "@/components/RequestCard";
 import { getSettings } from "@/lib/settings";
 import { UNIVERSES, universeBySlug } from "@/lib/constants";
@@ -238,7 +239,9 @@ export default async function Home({ searchParams }: { searchParams: SP }) {
               {sous ?? currentUni?.name ?? "Toutes les annonces"}
             </h2>
             <p className="text-[13px] text-stone">
-              {(sous ? counts.bySub[`${univers}/${sous}`] : univers ? counts.byUni[univers] : counts.total) ?? 0} annonces en ligne
+              {counts.total === 0
+                ? "Ouverture : les premières annonces arrivent"
+                : `${(sous ? counts.bySub[`${univers}/${sous}`] : univers ? counts.byUni[univers] : counts.total) ?? 0} annonces en ligne`}
             </p>
           </div>
           <Link href="/vendre" className="hidden text-[14px] font-bold underline underline-offset-4 sm:block">
@@ -325,7 +328,7 @@ export default async function Home({ searchParams }: { searchParams: SP }) {
                   </Chip>
                 ))}
               </div>
-              <span className="hidden text-stone lg:block">{feed.length} annonces affichées</span>
+              <span className="hidden text-stone lg:block">{feed.length > 0 ? `${feed.length} annonces affichées` : ""}</span>
               <div className="flex shrink-0 gap-3">
                 {SORTS.map((s) => (
                   <Link
@@ -339,7 +342,7 @@ export default async function Home({ searchParams }: { searchParams: SP }) {
               </div>
             </div>
 
-            <Grid items={feed} />
+            {counts.total === 0 ? <LaunchBlock /> : <Grid items={feed} />}
 
             {feed.length >= 24 && (
               <div className="mt-8 text-center">
@@ -391,7 +394,7 @@ function SideLink({ href, active, n, bare, children }: { href: string; active: b
       className={`flex items-center justify-between rounded-[8px] px-2.5 py-1.5 ${active ? "bg-muted font-bold" : "hover:bg-muted"}`}
     >
       <span>{children}</span>
-      <span className="text-[12px] text-stone">{n}</span>
+      {n > 0 && <span className="text-[12px] text-stone">{n}</span>}
     </Link>
   );
   return bare ? link : <li>{link}</li>;

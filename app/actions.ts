@@ -21,6 +21,7 @@ import {
   requests,
   settings,
   favorites,
+  offers,
   conversations,
   messages,
   reports,
@@ -36,6 +37,7 @@ import { notify, notifyNewListing } from "@/lib/notify";
 import { stripe, stripeEnabled } from "@/lib/stripe";
 import { REPORT_REASONS } from "@/lib/safety";
 import { IMAGE_SLOTS, TEXT_SLOTS } from "@/lib/settings";
+import { expired, finalCents, minOfferCents, offerExpiry, parseEuros } from "@/lib/offers";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const n = (fd: FormData, k: string) => {
@@ -330,7 +332,18 @@ export async function buy(fd: FormData) {
     .returning({ id: listings.id });
   if (!reserved.length) back(path, "Quelqu'un vient de l'acheter juste avant toi.");
 
-  const itemCents = l!.priceCents!;
+  // Achat au prix d'une offre acceptée
+  const offerId = n(fd, "offerId");
+  let itemCents = l!.priceCents!;
+  if (offerId) {
+    const o = await db.query.offers.findFirst({ where: eq(offers.id, offerId) });
+    if (!o || o.buyerId !== u.id || o.listingId !== id || o.status !== "accepted" || expired(o)) {
+      await db.update(listings).set({ status: "active" }).where(eq(listings.id, id));
+      back(path, "Cette offre n'est plus valable.");
+    }
+    itemCents = finalCents(o!);
+    await db.update(offers).set({ status: "used" }).where(eq(offers.id, offerId));
+  }
   const feeCents = buyerFeeCents(itemCents);
   const ship = shippingCents();
   const [o] = await db
@@ -1096,4 +1109,91 @@ export async function updateListing(fd: FormData) {
   }
   revalidatePath(`/annonce/${l!.id}`);
   redirect(`/annonce/${l!.id}?ok=modifiee`);
+}
+
+/* ───────────── Offres de prix ───────────── */
+
+export async function makePriceOffer(fd: FormData) {
+  const id = n(fd, "listingId") ?? 0;
+  const path = `/annonce/${id}`;
+  const u = await requireUser(path);
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, id) });
+  if (!l || l.status !== "active") back(path, "Cette annonce n'est plus disponible.");
+  if (l!.mode === "echange" || !l!.priceCents) back(path, "Cette annonce est en échange uniquement.");
+  if (l!.sellerId === u.id) back(path, "Tu ne peux pas faire d'offre sur ta propre annonce.");
+  if (!u.isAdult) back(path, "Achat réservé aux 18 ans et plus.");
+  const amount = parseEuros(s(fd, "montant"));
+  const price = l!.priceCents!;
+  if (!amount) back(path, "Indique un montant valide, par exemple 12,50.");
+  if (amount! >= price) back(path, "Ton offre doit être inférieure au prix affiché. Sinon, achète directement !");
+  if (amount! < minOfferCents(price)) back(path, `L'offre minimale est de ${(minOfferCents(price) / 100).toFixed(2).replace(".", ",")} €.`);
+
+  // Une seule offre active par acheteur et par annonce, et 3 offres max par 24 h
+  const recent = await db
+    .select({ id: offers.id, createdAt: offers.createdAt })
+    .from(offers)
+    .where(and(eq(offers.listingId, id), eq(offers.buyerId, u.id)));
+  if (recent.filter((r) => r.createdAt.getTime() > Date.now() - 86400000).length >= 3)
+    back(path, "Tu as déjà fait 3 offres sur cette annonce aujourd'hui.");
+  await db
+    .update(offers)
+    .set({ status: "cancelled" })
+    .where(and(eq(offers.listingId, id), eq(offers.buyerId, u.id), inArray(offers.status, ["pending", "countered", "accepted"])));
+
+  await db.insert(offers).values({ listingId: id, buyerId: u.id, sellerId: l!.sellerId, amountCents: amount!, expiresAt: offerExpiry() });
+  await notify(l!.sellerId, "offre", `Nouvelle offre : ${(amount! / 100).toFixed(2).replace(".", ",")} €`, `@${u.pseudo} sur « ${l!.title} »`, "/compte/offres");
+  redirect(`${path}?ok=offre_envoyee`);
+}
+
+export async function answerOffer(fd: FormData) {
+  const id = n(fd, "offerId") ?? 0;
+  const decision = s(fd, "decision");
+  const retour = s(fd, "retour") || "/compte/offres";
+  const u = await requireUser(retour);
+  const o = await db.query.offers.findFirst({ where: eq(offers.id, id) });
+  if (!o) back(retour, "Offre introuvable.");
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, o!.listingId) });
+  if (!l || l.status !== "active") back(retour, "L'annonce n'est plus disponible.");
+  if (expired(o!)) back(retour, "Cette offre a expiré.");
+  const fmt = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
+  const sep = retour.includes("?") ? "&" : "?";
+
+  // Côté vendeur : offre en attente
+  if (o!.status === "pending" && o!.sellerId === u.id) {
+    if (decision === "accept") {
+      await db.update(offers).set({ status: "accepted", expiresAt: offerExpiry() }).where(eq(offers.id, id));
+      await notify(o!.buyerId, "offre", `Offre acceptée : ${fmt(o!.amountCents)}`, `Achète « ${l!.title} » à ce prix dans les 48 h.`, `/annonce/${l!.id}`);
+    } else if (decision === "counter") {
+      const c = parseEuros(s(fd, "contre"));
+      if (!c || c <= o!.amountCents || c >= (l!.priceCents ?? 0))
+        back(retour, `La contre-offre doit être entre ${fmt(o!.amountCents)} et ${fmt(l!.priceCents ?? 0)}.`);
+      await db.update(offers).set({ status: "countered", counterCents: c!, expiresAt: offerExpiry() }).where(eq(offers.id, id));
+      await notify(o!.buyerId, "offre", `Contre-offre : ${fmt(c!)}`, `Le vendeur te propose « ${l!.title} » à ce prix.`, `/annonce/${l!.id}`);
+    } else {
+      await db.update(offers).set({ status: "declined" }).where(eq(offers.id, id));
+      await notify(o!.buyerId, "offre", "Offre refusée", `Ton offre sur « ${l!.title} » n'a pas été retenue. Tu peux en refaire une.`, `/annonce/${l!.id}`);
+    }
+    revalidatePath(`/annonce/${l!.id}`);
+    redirect(`${retour}${sep}ok=offre_${decision === "accept" ? "acceptee" : decision === "counter" ? "contre" : "refusee"}`);
+  }
+
+  // Côté acheteur : contre-offre du vendeur
+  if (o!.status === "countered" && o!.buyerId === u.id) {
+    if (decision === "accept") {
+      await db.update(offers).set({ status: "accepted", expiresAt: offerExpiry() }).where(eq(offers.id, id));
+      await notify(o!.sellerId, "offre", `Contre-offre acceptée : ${fmt(o!.counterCents!)}`, `@${u.pseudo} va acheter « ${l!.title} ».`, "/compte/offres");
+    } else {
+      await db.update(offers).set({ status: "declined" }).where(eq(offers.id, id));
+      await notify(o!.sellerId, "offre", "Contre-offre refusée", `@${u.pseudo} sur « ${l!.title} »`, "/compte/offres");
+    }
+    revalidatePath(`/annonce/${l!.id}`);
+    redirect(`${retour}${sep}ok=offre_${decision === "accept" ? "ok" : "refusee"}`);
+  }
+
+  // Annulation par l'acheteur
+  if (decision === "cancel" && o!.buyerId === u.id && ["pending", "countered", "accepted"].includes(o!.status)) {
+    await db.update(offers).set({ status: "cancelled" }).where(eq(offers.id, id));
+    redirect(`${retour}${sep}ok=offre_annulee`);
+  }
+  back(retour, "Action impossible sur cette offre.");
 }
