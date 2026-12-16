@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
  * Identifiants : MONDIAL_RELAY_ENSEIGNE + MONDIAL_RELAY_PRIVATE_KEY (fournis par Mondial Relay avec le contrat).
  */
 const URL = process.env.MONDIAL_RELAY_API_URL || "https://api.mondialrelay.com/Web_Services.asmx";
-const NS = "http://api.mondialrelay.com/";
+const NS = "http://www.mondialrelay.fr/webservice/";
 
 export const mrCredentials = () => {
   const enseigne = (process.env.MONDIAL_RELAY_ENSEIGNE || "").trim();
