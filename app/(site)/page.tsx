@@ -8,7 +8,7 @@ import {
   searchListings,
 } from "@/lib/queries";
 import GroupRail from "@/components/GroupRail";
-import Grid from "@/components/Grid";
+import Grid, { favoriteIds } from "@/components/Grid";
 import RequestCard from "@/components/RequestCard";
 import { getSettings } from "@/lib/settings";
 import { UNIVERSES, universeBySlug } from "@/lib/constants";
@@ -45,6 +45,7 @@ export default async function Home({ searchParams }: { searchParams: SP }) {
   ]);
   const cb = comebacks[0];
   const cbCards = cb ? await searchListings({ groupe: cb.slug, limit: 10 }) : [];
+  const { user: viewer, set: favSet } = await favoriteIds(cbCards.map((l) => l.id));
   const fan = cbCards.filter((l) => l.subcategory === "Photocards").slice(0, 3);
   // Hero : réglages de l'admin, sinon comeback du moment
   const heroBg = st["hero.background"];
@@ -184,7 +185,7 @@ export default async function Home({ searchParams }: { searchParams: SP }) {
           <div className="scroll-row -mx-4 gap-3 px-4">
             {cbCards.map((l) => (
               <div key={l.id} className="w-[150px] shrink-0 sm:w-[180px]">
-                <Grid.Card l={l} />
+                <Grid.Card l={l} fav={favSet.has(l.id)} loggedIn={!!viewer} />
               </div>
             ))}
           </div>

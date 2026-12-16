@@ -65,6 +65,7 @@ export type SearchParams = {
   tri?: string;
   prixMax?: string; // en euros
   ville?: string; // slug de ville
+  ids?: number[];
   vendeur?: string; // id
   limit?: number;
 };
@@ -79,6 +80,7 @@ export async function searchListings(p: SearchParams): Promise<CardListing[]> {
   if (p.version) where.push(eq(listings.version, p.version));
   if (p.etat) where.push(eq(listings.condition, p.etat));
   if (p.ville) where.push(eq(listings.city, p.ville));
+  if (p.ids) where.push(p.ids.length ? inArray(listings.id, p.ids) : sql`false`);
   if (p.prixMax && +p.prixMax > 0) where.push(lte(listings.priceCents, Math.round(+p.prixMax * 100)));
   if (p.vendeur && +p.vendeur) where.push(eq(listings.sellerId, +p.vendeur));
   if (p.officiel === "1") where.push(eq(listings.official, true));

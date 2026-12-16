@@ -16,6 +16,10 @@
 - Bouton « + Vendre » dans le header et flottant sur mobile
 - **Boutiques personnalisées** : photo de profil, bannière, nom de boutique, couleur, présentation, @pseudo modifiable ; adresse courte `hallyu-ready.com/@pseudo` ; pseudos et noms évoquant la plateforme (admin, support, Hallyu Ready…) refusés
 - Photos sans Vercel Blob : stockées en base (1,5 Mo max) et servies par `/api/media/[id]`
+- **Messagerie** acheteur / vendeur par annonce, messages non lus dans le header, alerte automatique si un message parle de paiement ou de contact hors plateforme (PayPal entre amis, virement, téléphone…)
+- **Favoris** (cœur sur chaque annonce), page Mes favoris, alerte en cas de baisse de prix
+- **Modification complète d'une annonce** (titre, description, photos, état, mode de vente, prix, ville)
+- **Signalements** d'annonces et file de modération dans l'admin
 - Wishlist avec alertes automatiques, suivi des groupes
 - Binder : collection par album et membre, taux de complétion, cases vides → recherche de la carte
 - Avis vendeurs, notifications, admin (comebacks, ajout de groupes et d'albums), sitemap et SEO

@@ -20,6 +20,10 @@ import {
   requestOffers,
   requests,
   settings,
+  favorites,
+  conversations,
+  messages,
+  reports,
   reviews,
   trades,
   users,
@@ -30,6 +34,7 @@ import { CONDITIONS, FAN_SUBCATEGORIES, cityBySlug, universeBySlug, VERSIONS } f
 import { buyerFeeCents, shippingCents, siteUrl } from "@/lib/format";
 import { notify, notifyNewListing } from "@/lib/notify";
 import { stripe, stripeEnabled } from "@/lib/stripe";
+import { REPORT_REASONS } from "@/lib/safety";
 import { IMAGE_SLOTS, TEXT_SLOTS } from "@/lib/settings";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -891,6 +896,7 @@ export async function updateListingPrice(fd: FormData) {
     .where(and(eq(listings.id, id!), eq(listings.sellerId, u.id), eq(listings.status, "active"), ne(listings.mode, "echange")))
     .returning();
   // Baisse de prix : les fans intéressés sont prévenus
+  if (l && old?.priceCents && price < old.priceCents) await notifyPriceDrop(l.id, l.sellerId, l.title, price);
   if (l && old?.priceCents && price < old.priceCents) await notifyNewListing(l, `${l.title} · prix en baisse`);
   revalidatePath("/compte/annonces");
   redirect("/compte/annonces?ok=prix");
@@ -950,4 +956,144 @@ export async function updateShop(fd: FormData) {
   revalidatePath(`/vendeur/${pseudo}`);
   revalidatePath(path);
   redirect(`${path}?ok=boutique`);
+}
+
+/* ───────────────────────── Favoris ───────────────────────── */
+
+export async function toggleFavorite(fd: FormData) {
+  const listingId = n(fd, "listingId");
+  const back_ = s(fd, "retour") || `/annonce/${listingId}`;
+  const u = await requireUser(back_);
+  if (!listingId) return;
+  const existing = await db
+    .select()
+    .from(favorites)
+    .where(and(eq(favorites.userId, u.id), eq(favorites.listingId, listingId)));
+  if (existing.length) {
+    await db.delete(favorites).where(and(eq(favorites.userId, u.id), eq(favorites.listingId, listingId)));
+  } else {
+    const l = await db.query.listings.findFirst({ where: eq(listings.id, listingId) });
+    if (!l || l.sellerId === u.id) return;
+    await db.insert(favorites).values({ userId: u.id, listingId }).onConflictDoNothing();
+  }
+  revalidatePath(back_);
+  revalidatePath("/favoris");
+}
+
+async function notifyPriceDrop(listingId: number, sellerId: number, title: string, priceCents: number) {
+  const favs = await db.select({ userId: favorites.userId }).from(favorites).where(eq(favorites.listingId, listingId));
+  for (const f of favs) {
+    if (f.userId === sellerId) continue;
+    await notify(f.userId, "favori", "Baisse de prix sur un de tes favoris", `${title} · ${(priceCents / 100).toFixed(2).replace(".", ",")} €`, `/annonce/${listingId}`);
+  }
+}
+
+/* ───────────────────────── Messagerie ───────────────────────── */
+
+export async function startConversation(fd: FormData) {
+  const listingId = n(fd, "listingId");
+  const u = await requireUser(`/annonce/${listingId}`);
+  if (!listingId) return;
+  const l = await db.query.listings.findFirst({ where: eq(listings.id, listingId) });
+  if (!l || l.sellerId === u.id) back(`/annonce/${listingId}`, "Impossible de contacter ce vendeur.");
+  const [c] = await db
+    .insert(conversations)
+    .values({ listingId, buyerId: u.id, sellerId: l!.sellerId })
+    .onConflictDoUpdate({ target: [conversations.listingId, conversations.buyerId], set: { updatedAt: new Date() } })
+    .returning();
+  const body = s(fd, "body").slice(0, 2000);
+  if (body) await postMessage(c.id, u.id, u.pseudo, l!.sellerId, body);
+  redirect(`/messages/${c.id}`);
+}
+
+async function postMessage(conversationId: number, senderId: number, senderPseudo: string, recipientId: number, body: string) {
+  await db.insert(messages).values({ conversationId, senderId, body });
+  await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId));
+  await notify(recipientId, "message", `Nouveau message de @${senderPseudo}`, body.slice(0, 80), `/messages/${conversationId}`);
+}
+
+export async function sendMessage(fd: FormData) {
+  const id = n(fd, "conversationId");
+  const u = await requireUser(`/messages/${id}`);
+  const body = s(fd, "body").slice(0, 2000);
+  if (!id || !body) return;
+  const c = await db.query.conversations.findFirst({ where: eq(conversations.id, id) });
+  if (!c || (c.buyerId !== u.id && c.sellerId !== u.id)) return;
+  await postMessage(c.id, u.id, u.pseudo, c.buyerId === u.id ? c.sellerId : c.buyerId, body);
+  revalidatePath(`/messages/${id}`);
+  redirect(`/messages/${id}#fin`);
+}
+
+/* ───────────────────────── Signalements ───────────────────────── */
+
+export async function reportListing(fd: FormData) {
+  const listingId = n(fd, "listingId");
+  const u = await requireUser(`/annonce/${listingId}`);
+  const reason = s(fd, "reason");
+  if (!listingId || !REPORT_REASONS.includes(reason)) back(`/annonce/${listingId}`, "Choisis un motif.");
+  await db.insert(reports).values({ listingId: listingId!, reporterId: u.id, reason, details: s(fd, "details").slice(0, 500) || null });
+  redirect(`/annonce/${listingId}?ok=signale`);
+}
+
+export async function adminResolveReport(fd: FormData) {
+  await requireAdmin();
+  const id = n(fd, "id");
+  const decision = s(fd, "decision");
+  if (!id) return;
+  const r = await db.query.reports.findFirst({ where: eq(reports.id, id) });
+  if (!r) return;
+  if (decision === "retirer") {
+    const l = await db.query.listings.findFirst({ where: eq(listings.id, r.listingId) });
+    if (l && l.status === "active") {
+      await db.update(listings).set({ status: "removed" }).where(eq(listings.id, l.id));
+      await notify(l.sellerId, "moderation", "Une de tes annonces a été retirée par la modération", `${l.title} · motif : ${r.reason}`, "/cgu#interdits");
+    }
+    await db.update(reports).set({ status: "actioned" }).where(eq(reports.listingId, r.listingId));
+  } else {
+    await db.update(reports).set({ status: "dismissed" }).where(eq(reports.id, id));
+  }
+  revalidatePath("/admin/signalements");
+}
+
+/* ───────────────────────── Modifier une annonce ───────────────────────── */
+
+export async function updateListing(fd: FormData) {
+  const id = n(fd, "id");
+  const path = `/compte/annonces/${id}`;
+  const u = await requireUser(path);
+  if (!id) return;
+  const l = await db.query.listings.findFirst({ where: and(eq(listings.id, id), eq(listings.sellerId, u.id)) });
+  if (!l || l.status !== "active") back("/compte/annonces", "Seules les annonces en ligne sont modifiables.");
+  const condition = s(fd, "condition");
+  if (!CONDITIONS.includes(condition)) back(path, "Indique l'état.");
+  if (l!.universe === "beaute" && condition !== "Neuf / scellé") back(path, "K-beauty : neuf et scellé uniquement.");
+  const mode = ["vente", "echange", "both"].includes(s(fd, "mode")) ? s(fd, "mode") : l!.mode;
+  let priceCents: number | null = null;
+  if (mode !== "echange") {
+    const price = Math.round(parseFloat(s(fd, "price").replace(",", ".")) * 100);
+    if (!Number.isFinite(price) || price < 100 || price > 500000) back(path, "Prix entre 1 € et 5 000 €.");
+    priceCents = price;
+  }
+  const keep = fd.getAll("keep").map(String).filter((x) => l!.images.includes(x));
+  const added = await uploadImages(fd, u.id);
+  const title = s(fd, "title").slice(0, 90) || l!.title;
+  await db
+    .update(listings)
+    .set({
+      title,
+      description: s(fd, "description").slice(0, 2000) || null,
+      condition,
+      mode,
+      priceCents,
+      city: cityBySlug(s(fd, "city")) ? s(fd, "city") : null,
+      images: [...keep, ...added].slice(0, 4),
+      official: l!.universe === "creations" ? false : fd.get("official") === "on",
+    })
+    .where(eq(listings.id, l!.id));
+  if (l!.priceCents && priceCents && priceCents < l!.priceCents) {
+    await notifyPriceDrop(l!.id, u.id, title, priceCents);
+    await notifyNewListing({ ...l!, priceCents }, `${title} · prix en baisse`);
+  }
+  revalidatePath(`/annonce/${l!.id}`);
+  redirect(`/annonce/${l!.id}?ok=modifiee`);
 }

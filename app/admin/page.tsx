@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { count, desc, eq, gte, sql, sum } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { listings, orders, requests, trades, users } from "@/lib/schema";
+import { listings, orders, reports, requests, trades, users } from "@/lib/schema";
 import { euros, timeAgo } from "@/lib/format";
 import { stripeEnabled } from "@/lib/stripe";
 import { AdminTitle, Card, Kpi, Status, Table } from "@/components/AdminUI";
@@ -11,6 +11,7 @@ export const metadata = { title: "Tableau de bord" };
 export default async function AdminHome() {
   const since = new Date(Date.now() - 7 * 86400000);
   const since14 = new Date(Date.now() - 14 * 86400000);
+  const [[openReports]] = await Promise.all([db.select({ n: count() }).from(reports).where(eq(reports.status, "open"))]);
   const [[u], [u7], [l], [l7], [o], [vol], [t], [r], latest, lastOrders, [fees], daily] = await Promise.all([
     db.select({ n: count() }).from(users),
     db.select({ n: count() }).from(users).where(gte(users.createdAt, since)),
@@ -53,6 +54,11 @@ export default async function AdminHome() {
         <p className="rounded-[10px] bg-seal/10 px-4 py-3 text-[14px] font-semibold text-seal">
           Mode démo : Stripe n&apos;est pas configuré, les achats sont simulés.
         </p>
+      )}
+      {openReports.n > 0 && (
+        <Link href="/admin/signalements" className="block rounded-[10px] bg-white px-4 py-3 text-[14px] font-bold text-seal">
+          {openReports.n} signalement{openReports.n > 1 ? "s" : ""} à traiter →
+        </Link>
       )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi label="Inscrits" value={u.n} hint={`+${u7.n} cette semaine`} />

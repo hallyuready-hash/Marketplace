@@ -3,13 +3,16 @@ import Link from "next/link";
 import type { CardListing } from "@/lib/queries";
 import { euros } from "@/lib/format";
 import { cityBySlug } from "@/lib/constants";
+import FavButton from "./FavButton";
 
-export default function ListingCard({ l }: { l: CardListing }) {
+export default function ListingCard({ l, fav = false, loggedIn = false }: { l: CardListing; fav?: boolean; loggedIn?: boolean }) {
   const isPC = l.subcategory === "Photocards";
   const img = l.images?.[0];
   const isNew = Date.now() - new Date(l.createdAt).getTime() < 48 * 3600 * 1000;
   const city = l.city ? cityBySlug(l.city)?.name : null;
   return (
+    <div className="relative">
+    <FavButton listingId={l.id} initial={fav} loggedIn={loggedIn} />
     <Link href={`/annonce/${l.id}`} className="group block">
       <div className={`relative ${isPC ? "toploader" : "overflow-hidden rounded-[8px] bg-muted"}`}>
         <div className={`holo ${isPC ? "aspect-pc" : "aspect-square"} w-full`} style={{ background: l.groupColor ?? "#2A2A2E" }}>
@@ -40,6 +43,7 @@ export default function ListingCard({ l }: { l: CardListing }) {
         <p className="truncate text-[11px] text-stone">{[l.version, l.condition, city].filter(Boolean).join(" · ")}</p>
       </div>
     </Link>
+    </div>
   );
 }
 

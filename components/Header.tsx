@@ -6,11 +6,14 @@ import { notifications } from "@/lib/schema";
 import { UNIVERSES } from "@/lib/constants";
 import Logo from "./Logo";
 import Avatar from "./Avatar";
+import { unreadMessages } from "@/lib/inbox";
 
 export default async function Header() {
   const user = await currentUser();
   let unread = 0;
+  let unreadMsg = 0;
   if (user) {
+    unreadMsg = await unreadMessages(user.id);
     const [r] = await db
       .select({ c: count() })
       .from(notifications)
@@ -42,9 +45,9 @@ export default async function Header() {
             <Logo size="lg" />
           </Link>
 
-          <form action="/recherche" className="hidden flex-1 md:flex">
+          <form action="/recherche" className="hidden min-w-0 flex-1 md:flex">
             <div className="flex w-full items-center rounded-[12px] border-2 border-ink">
-              <select name="univers" className="h-12 shrink-0 rounded-l-[10px] border-r border-line bg-muted pl-4 pr-8 text-[14px] font-semibold outline-none" aria-label="Univers">
+              <select name="univers" className="hidden h-12 shrink-0 rounded-l-[10px] border-r border-line bg-muted pl-4 pr-8 text-[14px] font-semibold outline-none lg:block" aria-label="Univers">
                 <option value="">Tout le hallyu</option>
                 {UNIVERSES.map((u) => (
                   <option key={u.slug} value={u.slug}>{u.name}</option>
@@ -56,7 +59,10 @@ export default async function Header() {
           </form>
 
           <nav className="ml-auto flex shrink-0 items-center gap-5 md:ml-0">
-            <IconLink href="/wishlist" label="Wishlist">
+            <IconLink href="/messages" label="Messages" badge={unreadMsg}>
+              <path d="M4 5h16v11H8l-4 4z" />
+            </IconLink>
+            <IconLink href="/favoris" label="Favoris">
               <path d="M12 21s-7-4.4-9.3-9C1.2 8.6 3.4 5 7 5c2 0 3.5 1.2 5 3 1.5-1.8 3-3 5-3 3.6 0 5.8 3.6 4.3 7-2.3 4.6-9.3 9-9.3 9z" />
             </IconLink>
             <IconLink href="/notifications" label="Alertes" badge={unread}>

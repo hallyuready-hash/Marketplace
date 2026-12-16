@@ -2,14 +2,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { avg, count, eq } from "drizzle-orm";
+import { and, avg, count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { reviews } from "@/lib/schema";
+import { favorites, reviews } from "@/lib/schema";
 import { getListing, searchListings } from "@/lib/queries";
 import { currentUser } from "@/lib/auth";
 import { buyerFeeCents, euros, shippingCents, timeAgo } from "@/lib/format";
 import { cityBySlug, modeLabel } from "@/lib/constants";
-import { addWish, buy, removeListing } from "@/app/actions";
+import { addWish, buy, removeListing, reportListing, startConversation } from "@/app/actions";
+import { REPORT_REASONS } from "@/lib/safety";
+import FavButton from "@/components/FavButton";
 import { stripeEnabled } from "@/lib/stripe";
 import Flash from "@/components/Flash";
 import Avatar from "@/components/Avatar";
@@ -37,13 +39,17 @@ export default async function ListingPage({ params, searchParams }: { params: P;
   const l = await getListing(id);
   if (!l || l.status === "removed") notFound();
   const user = await currentUser();
-  const [[rating], similar] = await Promise.all([
+  const [[rating], similar, [favCount], myFav] = await Promise.all([
     db
       .select({ n: count(), avg: avg(reviews.rating) })
       .from(reviews)
       .where(eq(reviews.targetId, l.sellerId)),
     l.groupSlug
       ? searchListings({ groupe: l.groupSlug, limit: 6 }).then((r) => r.filter((x) => x.id !== l.id).slice(0, 5))
+      : Promise.resolve([]),
+    db.select({ n: count() }).from(favorites).where(eq(favorites.listingId, l.id)),
+    user
+      ? db.select().from(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.listingId, l.id)))
       : Promise.resolve([]),
   ]);
 
@@ -155,6 +161,15 @@ export default async function ListingPage({ params, searchParams }: { params: P;
                   Proposer un échange
                 </Link>
               )}
+              {!mine && available && (
+                <form action={startConversation}>
+                  <input type="hidden" name="listingId" value={l.id} />
+                  <button className="btn-ghost w-full">Écrire au vendeur</button>
+                </form>
+              )}
+              {mine && available && (
+                <Link href={`/compte/annonces/${l.id}`} className="btn-ghost w-full">Modifier l&apos;annonce</Link>
+              )}
               {mine && available && (
                 <form action={removeListing}>
                   <input type="hidden" name="id" value={l.id} />
@@ -201,10 +216,32 @@ export default async function ListingPage({ params, searchParams }: { params: P;
               {l.albumId && <input type="hidden" name="albumId" value={l.albumId} />}
               <input type="hidden" name="retour" value={`/annonce/${l.id}`} />
               <button className="w-full rounded-lg border-2 border-dashed border-line px-3 py-2 text-sm font-bold hover:bg-card">
-                ♥ M&apos;alerter des cartes similaires
+                M&apos;alerter des cartes similaires
               </button>
             </form>
           )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            {!mine ? (
+              <FavButton listingId={l.id} initial={myFav.length > 0} loggedIn={!!user} variant="big" count={favCount.n} />
+            ) : (
+              <span className="text-[13px] text-stone">♥ {favCount.n} fan{favCount.n > 1 ? "s" : ""} en favori</span>
+            )}
+            {!mine && user && (
+              <details className="text-[13px]">
+                <summary className="cursor-pointer text-stone underline">Signaler l&apos;annonce</summary>
+                <form action={reportListing} className="mt-2 w-72 space-y-2 rounded-[10px] border border-line p-3">
+                  <input type="hidden" name="listingId" value={l.id} />
+                  <select name="reason" required className="field py-2 text-[14px]" defaultValue="">
+                    <option value="" disabled>Motif…</option>
+                    {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
+                  </select>
+                  <textarea name="details" rows={2} maxLength={500} placeholder="Précisions (optionnel)" className="field text-[14px]" />
+                  <button className="btn w-full py-2 text-[14px]">Envoyer le signalement</button>
+                </form>
+              </details>
+            )}
+          </div>
         </div>
       </div>
 

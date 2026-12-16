@@ -80,6 +80,9 @@ export default async function MyListings({ searchParams }: { searchParams: SP })
                 <span className="font-bold">{l.priceCents ? euros(l.priceCents) : "Échange"}</span>
               )}
               {l.status === "active" && (
+                <Link href={`/compte/annonces/${l.id}`} className="text-[13px] font-semibold underline">Modifier</Link>
+              )}
+              {l.status === "active" && (
                 <form action={removeListing}>
                   <input type="hidden" name="id" value={l.id} />
                   <button className="text-[13px] font-semibold text-stone underline hover:text-seal">Retirer</button>
