@@ -27,8 +27,13 @@ export function timeAgo(d: Date) {
   return new Date(d).toLocaleDateString("fr-FR");
 }
 
+/** Adresse publique du site : variable dédiée, sinon le domaine de production Vercel */
 export const siteUrl = () =>
-  (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+  (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
+    "http://localhost:3000"
+  ).replace(/\/$/, "");
 
 /** Couleur de néon d'un groupe : sa couleur, ou sa couleur de texte si la première est trop sombre pour briller */
 export function neonOf(color: string | null | undefined, textColor?: string | null) {
