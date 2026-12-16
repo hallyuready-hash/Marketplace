@@ -116,7 +116,7 @@ export async function mrCreateLabel(opts: {
   const c = opts.creds ?? mrCredentials();
   if (!c) throw new Error("Identifiants Mondial Relay non configurés.");
   const p: [string, string][] = [
-    ["Enseigne", c.enseigne.toUpperCase()],
+    ["Enseigne", c.enseigne.toUpperCase().padEnd(8, " ")],
     ["ModeCol", "REL"],
     ["ModeLiv", "24R"],
     ["NDossier", mrText(opts.orderRef, 15, /[^0-9A-Z_\-]/g)],
@@ -201,7 +201,7 @@ export async function mrSearchRelays(cp: string, opts?: { creds?: { enseigne: st
   const c = opts?.creds ?? mrCredentials();
   if (!c) throw new Error("Identifiants Mondial Relay non configurés.");
   const p: [string, string][] = [
-    ["Enseigne", c.enseigne.toUpperCase()],
+    ["Enseigne", c.enseigne.toUpperCase().padEnd(8, " ")],
     ["Pays", "FR"],
     ["NumPointRelais", ""],
     ["Ville", ""],

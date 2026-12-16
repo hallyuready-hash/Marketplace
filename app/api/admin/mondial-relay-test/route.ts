@@ -12,13 +12,16 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const keyOk = !!process.env.CRON_SECRET && sp.get("key") === process.env.CRON_SECRET;
   if (!keyOk && !isAdmin(await currentUser())) return NextResponse.json({ error: "non autorisé" }, { status: 403 });
-  const creds = sp.get("mode") === "test" || !mrCredentials() ? MR_TEST : mrCredentials()!;
-  const out: Record<string, unknown> = { enseigne: creds.enseigne, mode: creds === MR_TEST ? "identifiants de test publics" : "identifiants réels" };
+  const testEnseigne = sp.get("enseigne");
+  const test = testEnseigne && ["BDTEST13", "BDTEST", "BDTEST  "].includes(testEnseigne) ? { enseigne: testEnseigne === "BDTEST" ? "BDTEST  " : testEnseigne, key: "PrivateK" } : MR_TEST;
+  const isTest = sp.get("mode") === "test" || !mrCredentials();
+  const creds = isTest ? test : mrCredentials()!;
+  const out: Record<string, unknown> = { enseigne: creds.enseigne, mode: isTest ? "identifiants de test publics" : "identifiants réels" };
   try {
     const relays = await mrSearchRelays(sp.get("cp") || "75011", { creds, limit: 3 });
     out.relais = relays;
     // Étiquette de test uniquement avec les identifiants de test (jamais facturée)
-    if (sp.get("etiquette") === "1" && creds === MR_TEST && relays[0]) {
+    if (sp.get("etiquette") === "1" && isTest && relays[0]) {
       const label = await mrCreateLabel({
         creds,
         orderRef: "HRTEST",
